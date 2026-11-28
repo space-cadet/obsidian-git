@@ -10,7 +10,7 @@ import {
 	testRemoteConnection,
 } from "./remote";
 import type { GitSyncSettings, ActivityLevel } from "./pluginData";
-import { ConfirmActionModal, GitProgressModal, safeRemoteMessage } from "./dialogs";
+import { ConfirmActionModal, GitProgressModal } from "./dialogs";
 import { describeOperationError, elapsedMilliseconds, formatMilliseconds } from "./operationDiagnostics";
 import type { RemoteCredential, RemoteOperationResult, RemoteProgressEvent } from "./remote";
 
@@ -135,7 +135,6 @@ export class RemoteOperationController {
 				const startedAt = Date.now();
 				const modal = new GitProgressModal(this.host.app, name, `${settings.repositoryPath} · ${settings.branchName}`, {
 					onPhase: (phase) => this.host.recordActivity(`${name}: ${phase}.`, "DEBUG"),
-					onMessage: (message) => this.host.recordActivity(`${name}: ${safeRemoteMessage(message)}`, "DEBUG"),
 				});
 				modal.open();
 				try {

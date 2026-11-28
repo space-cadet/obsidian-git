@@ -1,8 +1,56 @@
 # Edit History
 
-*Last Updated: 2026-10-31 15:10:25 IST*
+*Last Updated: 2026-11-28 18:52:10 IST*
 
 ---
+
+## 2026-11-28
+
+#### 17:13:03 IST - T1, T3, T4, T5, T6, T9, T10, T12, T14, T15, T16, T39b: Record mobile UI, history, provider, and verification work
+- Modified `src/GitSyncView.ts` - Compact mobile repository/Changes controls, restore direct row staging shortcuts, and keep refresh work alive across temporary view detachment.
+- Modified `src/CommitHistoryPanel.ts` - Compact commit rows and preserve the Local/Remote selector placement beneath the heading.
+- Modified `src/RemoteOperationController.ts` - Avoid copying every remote progress message into Activity.
+- Modified `src/integrationProvider.ts` - Add `git.diff`, `git.diff_stat`, `git.unstage`, and confirmed `git.restore`; keep repository targeting and result limits explicit.
+- Modified `src/main.ts` - Configure persistent commit-history metadata storage.
+- Modified `src/repository.ts` - Add bounded diff/history-cache integration and expose packed Git metadata to status reads.
+- Modified `styles.css` - Apply compact mobile typography and remove excess bottom-toolbar spacing.
+- Created `src/CommitHistoryCache.ts` - Validate and persist bounded commit summaries, ref previews, and changed-file lists.
+- Created `src/GitDiff.ts` - Generate bounded tracked-file diffs for staged, unstaged, and ref-range comparisons.
+- Modified `tests/repository-status-cache.test.cjs` - Cover packed HEAD objects after loose-object removal.
+- Created `tests/commit-history-cache.test.cjs` - Cover persistent history and detail-cache validation/limits.
+- Created `tests/git-diff.test.cjs` - Cover staged, unstaged, ranged, filtered, and bounded diff behavior.
+- Created `tests/view-refresh-concurrency.test.cjs` - Cover overlapping generations, stale results, and detached mobile views.
+- Modified `memory-bank/tasks/T1.md` - Record the compact mobile shell and Android reload evidence.
+- Modified `memory-bank/tasks/T3.md` - Record packed-object status handling and its regression test.
+- Modified `memory-bank/tasks/T4.md` - Record mobile Changes controls, refresh resilience, and the unresolved stale-state prompt.
+- Modified `memory-bank/tasks/T5.md` - Record operation-level Activity summaries.
+- Modified `memory-bank/tasks/T6.md` - Record compact history, bounded cache, 30-item pages, and the repeated Remote load issue.
+- Modified `memory-bank/tasks/T9.md` - Record the GitHub API rate limit and direct-install workaround.
+- Modified `memory-bank/tasks/T10.md` - Record Android install/reload and test/build evidence separately from full workflow acceptance.
+- Modified `memory-bank/tasks/T12.md` - Record the new read-only diff tools and their limits.
+- Modified `memory-bank/tasks/T14.md` - Record new helper modules and the pending history-controller extraction.
+- Modified `memory-bank/tasks/T15.md` - Record 59 tests and the new focused coverage.
+- Modified `memory-bank/tasks/T16.md` - Record Android install/reload without claiming full multi-repository acceptance.
+- Modified `memory-bank/tasks/T39b.md` - Record unstage and confirmed restore tools plus remaining write tools.
+- Modified `memory-bank/implementation-details/plugin-ui-shell.md` - Record the one-line mobile header and removed bottom toolbar.
+- Modified `memory-bank/implementation-details/vault-local-repository.md` - Document the packed-object status fix.
+- Modified `memory-bank/implementation-details/changes-panel.md` - Record compact row actions, detached-view refresh handling, and the unresolved prompt.
+- Modified `memory-bank/implementation-details/activity-logging.md` - Document bulk-operation summaries and removal of duplicate remote-message entries.
+- Modified `memory-bank/implementation-details/commits-history.md` - Document the bounded persistent metadata cache, 30-item pages, and unresolved repeated Remote load.
+- Modified `memory-bank/implementation-details/latency-benchmarking.md` - Record refresh/cache changes, one device timing, and outstanding measurements.
+- Modified `memory-bank/implementation-details/integration-provider.md` - List the 13 tools, path/confirmation rules, limits, and remaining requested features.
+- Modified `memory-bank/implementation-details/platform-verification.md` - Record Android install/reload and the updater rate-limit result.
+- Modified `memory-bank/implementation-details/multi-repository-mobile-verification.md` - Distinguish Android install/reload smoke from full workflow acceptance.
+- Modified `memory-bank/implementation-details/code-quality-modularity.md` - Map `GitDiff` and `CommitHistoryCache`; retain the controller-extraction follow-up.
+- Modified `memory-bank/implementation-details/app-wide-test-coverage.md` - Record 59 local tests and coverage boundaries.
+- Modified `memory-bank/implementation-details/updater-release.md` - Record the rate-limited updater attempt without claiming it was fixed.
+- Modified `memory-bank/implementation-details/component-map.md` - Map new modules and current Android/test evidence.
+- Modified `memory-bank/activeContext.md` - Update current priorities and next actions, including repeated Remote history loads.
+- Modified `memory-bank/errorLog.md` - Record the packed-object status failure and its fix.
+- Modified `memory-bank/session_cache.md` - Point to the current session and record the latest working state.
+- Created `memory-bank/sessions/2026-11-28-afternoon.md` - Record completed work, evidence, and unresolved issues.
+- Modified `memory-bank/changelog.md` - Summarize the mobile UI, Git tools, cache, status fix, and Android installation.
+- Modified `memory-bank/edit_history.md` - Mirror this canonical edit chunk in the history view.
 
 ## 2026-10-31
 
@@ -362,3 +410,11 @@
 - Created `memory-bank/implementation-details/progress-errors-dialogs.md` - Created memory-bank/implementation-details/progress-errors-dialogs.md
 - Created `memory-bank/implementation-details/updater-release.md` - Created memory-bank/implementation-details/updater-release.md
 - Created `memory-bank/implementation-details/platform-verification.md` - Created memory-bank/implementation-details/platform-verification.md
+
+#### 18:52:10 IST - T3/T4/T10/T14/T15/T16: Record Changes scan measurements and redesign plan
+- Modified `src/repository.ts` - Reuse loaded Obsidian file metadata, share Git tree reads, prune ignored paths while preserving tracked ignored files, and bound concurrent status reads.
+- Modified `src/GitSyncView.ts` - Retain completed history across detached mobile views and isolate history refreshes from working-tree state.
+- Modified `tests/repository-status-cache.test.cjs` - Cover ignored tracked paths, loaded metadata, bounded requests, and a synthetic 2,000-note scan.
+- Updated `memory-bank/tasks/T3.md`, `memory-bank/tasks/T4.md`, `memory-bank/tasks/T10.md`, `memory-bank/tasks/T14.md`, `memory-bank/tasks/T15.md`, and `memory-bank/tasks/T16.md` - Record repository scanning work, device evidence, test coverage, and the focused rewrite plan.
+- Updated `memory-bank/implementation-details/changes-panel.md`, `memory-bank/implementation-details/latency-benchmarking.md`, and `memory-bank/implementation-details/code-quality-modularity.md` - Document timings, limits, and acceptance constraints for repository-scoped Changes state and reconciliation.
+- Updated `memory-bank/activeContext.md`, `memory-bank/session_cache.md`, and `memory-bank/sessions/2026-11-28-afternoon.md` - Set the next focus on the Changes scanner redesign and preserve measured results.

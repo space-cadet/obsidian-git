@@ -1,3 +1,4 @@
+import { cachedHistoryPreview, cachedCommitDetails } from "./CommitHistoryCache";
 import {
 	App,
 	ItemView,
@@ -6,6 +7,7 @@ import {
 	TAbstractFile,
 	TFile,
 	TFolder,
+	Stat,
 	setIcon,
 	WorkspaceLeaf,
 } from "obsidian";
@@ -45,7 +47,7 @@ import type { CommitSource } from "./CommitHistoryPanel";
 import type GitSyncPlugin from "./main";
 
 export const VIEW_TYPE_GIT_SYNC = "git-sync-sidebar";
-const COMMIT_PAGE_SIZE = 100;
+const COMMIT_PAGE_SIZE = 30;
 type ChangeSection = ChangeSelectionSection;
 type ChangeStatusFilter = "Untracked" | "Added" | "Modified" | "Deleted";
 type ChangeSort = "path-asc" | "path-desc" | "status-path" | "folder-name";
@@ -81,6 +83,7 @@ interface ChangeTreeFolder {
 export class GitSyncView extends ItemView {
 	private readonly plugin: GitSyncPlugin;
 	private activeTab = "Changes";
+	private remoteHistoryGeneration = 0;
 	private repositoryState: RepositoryState | null = null;
 	private changes: ChangedFile[] | null = null;
 	private commits: LocalCommit[] | null = null;
@@ -108,7 +111,6 @@ export class GitSyncView extends ItemView {
 	private readonly collapsedChangeFolders = new Set<string>();
 	private changesError: string | null = null;
 	private changesRefreshRequired = false;
-	private changesRefreshReason = "";
 	private repositoryRefreshInProgress = false;
 	private readonly pendingIntegrationStagePaths = new Set<string>();
 	private committing = false;
@@ -286,9 +288,11 @@ export class GitSyncView extends ItemView {
 			tab.addEventListener("click", () => {
 				this.activeTab = tabName;
 				this.render();
-				if (tabName === "Commits" && this.repositoryState?.kind === "ready" && (!this.commits || !this.remoteCommits)) {
+				if (tabName === "Commits" && this.repositoryState?.kind === "ready" && (this.commitSource === "local" ? !this.commits : !this.remoteCommits)) {
 					void this.loadCommitHistories("commits-tab");
-				}
+                } else if (tabName === "Changes" && !this.repositoryRefreshInProgress && !this.changes) {
+                    void this.refreshRepositoryState("changes-tab");
+                }
 			});
 		}
 
@@ -317,7 +321,7 @@ export class GitSyncView extends ItemView {
 			if (this.activeTab === "Changes") {
 				this.changesContentEl = content;
 				this.renderChanges(content);
-				this.renderChangesActionBar(root);
+
 				this.restoreChangesScrollTop(content);
 			} else if (this.activeTab === "Commits") {
 				this.renderCommits(content);
@@ -354,7 +358,7 @@ export class GitSyncView extends ItemView {
 		if (this.activeTab === "Changes") {
 			this.changesContentEl = content;
 			this.renderChanges(content);
-			this.renderChangesActionBar(root);
+
 			this.restoreChangesScrollTop(content);
 			return;
 		}
@@ -464,6 +468,7 @@ export class GitSyncView extends ItemView {
 			cls: "git-sync-comparison-text",
 			text: comparisonState.label,
 		});
+		this.renderChangesActionBar(context);
 	}
 
 	private async addOrOpenRepository(pathValue: string): Promise<void> {
@@ -662,6 +667,10 @@ export class GitSyncView extends ItemView {
 
 	async refreshRepositoryState(reason = "refresh", refreshChanges = true, forceVerify = false): Promise<void> {
 		const settings = { ...this.plugin.settings };
+        // Refreshing history does not require scanning every working file.
+        const historyOnly = this.activeTab === "Commits";
+        if (historyOnly) refreshChanges = false;
+        if (reason === "manual-refresh") { this.commits = null; this.remoteCommits = null; }
 		const startedAt = Date.now();
 		const phaseDurations: Array<{ label: string; elapsed: number }> = [];
 		const timed = async <T>(label: string, operation: () => Promise<T>): Promise<T> => {
@@ -707,16 +716,22 @@ export class GitSyncView extends ItemView {
 			this.commitHistoryRepositoryPath = repositoryPath;
 		}
 		if (this.commitHistoryBranchName !== branchName) {
+			this.remoteCommits = null;
+			this.remoteCommitsError = null;
+			this.remoteHistoryAvailable = false;
 			this.commitDepth.set("remote", COMMIT_PAGE_SIZE);
 			this.commitHasMore.delete("remote");
 			this.commitHistoryBranchName = branchName;
 		}
 
+		// A mobile drawer can detach while this view remains open. Generation
+		// changes (including onClose) determine whether the result is still valid.
 		const generation = ++this.refreshGeneration;
 		this.repositoryRefreshInProgress = true;
-		this.changesRefreshRequired = !refreshChanges;
-		this.changesRefreshReason = refreshChanges ? "" : reason;
-		if (!refreshChanges) {
+		if (!historyOnly) {
+            this.changesRefreshRequired = !refreshChanges;
+        }
+		if (!refreshChanges && !historyOnly) {
 			this.changes = null;
 			this.changesError = null;
 			this.changeSelection.clear();
@@ -728,15 +743,17 @@ export class GitSyncView extends ItemView {
 			this.render();
 		}
 		const state = await timed("inspect", () => inspectLocalRepository(this.app.vault.adapter, repositoryPath));
-		if (generation !== this.refreshGeneration || !this.contentEl.isConnected) return;
+		if (generation !== this.refreshGeneration) return;
 		this.repositoryState = state;
 		if (state.kind === "ready") {
+            if (this.activeTab === "Commits" && (this.commitSource === "local" ? !this.commits : !this.remoteCommits)) {
+                void this.loadCommitHistories("commits-visible");
+            }
 			if (refreshChanges) {
 				this.changesRefreshRequired = false;
-				this.changesRefreshReason = "";
 				try {
 					const changes = await timed("changes", () => this.readChangesForRefresh(repositoryPath, reason, undefined, forceVerify));
-					if (generation !== this.refreshGeneration || !this.contentEl.isConnected) return;
+					if (generation !== this.refreshGeneration) return;
 					this.changes = changes;
 					const availablePaths = new Set(this.changes.map((change) => change.path));
 					this.changeSelection.retainAvailablePaths(availablePaths);
@@ -746,50 +763,10 @@ export class GitSyncView extends ItemView {
 					this.changesError = error instanceof Error ? error.message : "Unable to read local changes.";
 				}
 			}
-			if (this.activeTab === "Commits") {
-				try {
-					const localCommitHistory = await timed(
-						"commits",
-						() => readCommits(this.app.vault.adapter, repositoryPath, this.commitDepth.get("local") ?? COMMIT_PAGE_SIZE),
-					);
-					this.commits = this.hydrateCommitChanges(
-						localCommitHistory.commits,
-						repositoryPath,
-					);
-					this.commitHasMore.set("local", localCommitHistory.hasMore);
-					this.commitsError = null;
-					if (this.selectedCommitOid && !this.commits.some((commit) => commit.oid === this.selectedCommitOid)) {
-						this.selectedCommitOid = null;
-					}
-				} catch (error) {
-					this.commits = null;
-					this.commitHasMore.set("local", false);
-					this.commitsError = error instanceof Error ? error.message : "Unable to read local commits.";
-				}
-				try {
-					const remoteCommitHistory = await timed("remote-commits", () => readRemoteCommits(
-						this.app.vault.adapter,
-						repositoryPath,
-						settings.branchName,
-						this.commitDepth.get("remote") ?? COMMIT_PAGE_SIZE,
-					));
-					this.remoteCommits = this.hydrateCommitChanges(remoteCommitHistory.commits, repositoryPath);
-					this.remoteHistoryAvailable = remoteCommitHistory.available;
-					this.commitHasMore.set("remote", remoteCommitHistory.hasMore);
-					this.remoteCommitsError = null;
-				} catch (error) {
-					this.remoteCommits = null;
-					this.remoteHistoryAvailable = false;
-					this.commitHasMore.set("remote", false);
-					this.remoteCommitsError = error instanceof Error ? error.message : "Unable to read remote commits.";
-				}
-			} else {
-				this.commits = null;
-				this.remoteCommits = null;
-				this.remoteHistoryAvailable = false;
-				this.commitsError = null;
-				this.remoteCommitsError = null;
-			}
+			if (this.activeTab === "Commits" && (this.commitSource === "local" ? !this.commits : !this.remoteCommits)) {
+                await timed("history", () => this.loadCommitHistories("repository-refresh"));
+            }
+
 		} else {
 			this.changes = null;
 			this.changesError = null;
@@ -800,7 +777,7 @@ export class GitSyncView extends ItemView {
 			this.remoteCommitsError = null;
 			this.selectedCommitOid = null;
 		}
-		if (generation !== this.refreshGeneration || !this.contentEl.isConnected) return;
+		if (generation !== this.refreshGeneration) return;
 		const phases = phaseDurations.map(({ label, elapsed }) => `${label} ${formatMilliseconds(elapsed)}`).join(", ");
 		const changeCount = this.changes?.length ?? 0;
 		const localCommitCount = this.commits?.length ?? 0;
@@ -824,70 +801,83 @@ export class GitSyncView extends ItemView {
 			this.render();
 		}
 		this.flushPendingIntegrationStagePaths();
-		if (this.activeTab === "Commits" && (!this.commits || !this.remoteCommits)) {
+		if (this.activeTab === "Commits" && (this.commitSource === "local" ? !this.commits : !this.remoteCommits)) {
 			void this.loadCommitHistories("commits-tab");
 		}
 	}
 
 	private async loadCommitHistories(reason: string): Promise<void> {
-		if (this.commitHistoryRefreshInProgress || this.repositoryRefreshInProgress) return;
-		const settings = { ...this.plugin.settings };
-		const repositoryPath = settings.repositoryPath.trim();
-		if (!repositoryPath || this.repositoryState?.kind !== "ready") return;
+        if (this.commitHistoryRefreshInProgress) return;
+        const settings = { ...this.plugin.settings };
+        const repositoryPath = settings.repositoryPath.trim();
+        if (!repositoryPath || this.repositoryState?.kind !== "ready") return;
+        const source = this.commitSource;
+        const startedAt = Date.now();
+        const generation = this.refreshGeneration;
+        const preview = cachedHistoryPreview(this.app.vault.adapter, repositoryPath,
+            source === "local" ? "HEAD" : `refs/remotes/origin/${settings.branchName}`, this.commitDepth.get(source) ?? COMMIT_PAGE_SIZE);
+        if (preview) {
+            const commits = this.hydrateCommitChanges(preview.commits, repositoryPath);
+            if (source === "local") this.commits = commits;
+            else { this.remoteCommits = commits; this.remoteHistoryAvailable = true; }
+            this.commitHasMore.set(source, preview.hasMore);
+        }
+        this.commitHistoryRefreshInProgress = true;
+        if (this.activeTab === "Commits") this.render();
+        try {
+            const depth = this.commitDepth.get(source) ?? COMMIT_PAGE_SIZE;
+            const history = source === "local"
+                ? await readCommits(this.app.vault.adapter, repositoryPath, depth)
+                : await readRemoteCommits(this.app.vault.adapter, repositoryPath, settings.branchName, depth);
+            if (generation !== this.refreshGeneration) return;
+            const commits = this.hydrateCommitChanges(history.commits, repositoryPath);
+            if (source === "local") { this.commits = commits; this.commitsError = null; }
+            else {
+                this.remoteCommits = commits;
+                this.remoteHistoryAvailable = "available" in history && history.available === true;
+                this.remoteCommitsError = null;
+            }
+            this.commitHasMore.set(source, history.hasMore);
+            void this.prefetchCommitDetails(commits.slice(0, 3), repositoryPath, generation);
+            this.plugin.recordActivity(
+                `${source === "local" ? "Local" : "Remote"} commit history [${reason}] loaded ${commits.length} commits in ${formatMilliseconds(elapsedMilliseconds(startedAt))}.`, "METRIC");
+        } catch (error) {
+            if (generation !== this.refreshGeneration) return;
+            const message = error instanceof Error ? error.message : "Unable to read commit history.";
+            if (source === "local") this.commitsError = message;
+            else this.remoteCommitsError = message;
+        } finally {
+            this.commitHistoryRefreshInProgress = false;
+            if (this.contentEl.isConnected && this.activeTab === "Commits") this.render();
+            if (generation === this.refreshGeneration && source !== this.commitSource && this.activeTab === "Commits") {
+                if (this.commitSource === "local" ? !this.commits : !this.remoteCommits) void this.loadCommitHistories("source-switch");
+            }
+        }
+    }
 
-		const startedAt = Date.now();
-		const generation = this.refreshGeneration;
-		this.commitHistoryRefreshInProgress = true;
-		if (this.activeTab === "Commits") this.render();
-		try {
-			const localRequest = readCommits(
-				this.app.vault.adapter,
-				repositoryPath,
-				this.commitDepth.get("local") ?? COMMIT_PAGE_SIZE,
-			).then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
-			const remoteRequest = readRemoteCommits(
-					this.app.vault.adapter,
-					repositoryPath,
-					settings.branchName,
-					this.commitDepth.get("remote") ?? COMMIT_PAGE_SIZE,
-				).then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
-			const [localResult, remoteResult] = await Promise.all([localRequest, remoteRequest]);
-			if (generation !== this.refreshGeneration || !this.contentEl.isConnected) return;
-
-			if (localResult.ok) {
-				this.commits = this.hydrateCommitChanges(localResult.value.commits, repositoryPath);
-				this.commitHasMore.set("local", localResult.value.hasMore);
-				this.commitsError = null;
-			} else {
-				this.commits = null;
-				this.commitsError = localResult.error instanceof Error ? localResult.error.message : "Unable to read local commits.";
-			}
-			if (remoteResult.ok) {
-				this.remoteCommits = this.hydrateCommitChanges(remoteResult.value.commits, repositoryPath);
-				this.remoteHistoryAvailable = remoteResult.value.available;
-				this.commitHasMore.set("remote", remoteResult.value.hasMore);
-				this.remoteCommitsError = null;
-			} else {
-				this.remoteCommits = null;
-				this.remoteHistoryAvailable = false;
-				this.remoteCommitsError = remoteResult.error instanceof Error ? remoteResult.error.message : "Unable to read remote commits.";
-			}
-			this.plugin.recordActivity(
-				`Commit history refresh [${reason}] completed in ${formatMilliseconds(elapsedMilliseconds(startedAt))}.`,
-				"METRIC",
-			);
-		} finally {
-			this.commitHistoryRefreshInProgress = false;
-			if (this.contentEl.isConnected && this.activeTab === "Commits") this.render();
-		}
-	}
+    private async prefetchCommitDetails(commits: LocalCommit[], root: string, generation: number): Promise<void> {
+        for (const commit of commits) {
+            if (generation !== this.refreshGeneration || this.activeTab !== "Commits") return;
+            const key = this.commitChangesCacheKey(commit.oid, root);
+            if (commit.changesLoaded || this.commitChangesCache.has(key) || this.commitChangesLoading.has(key)) continue;
+            this.commitChangesLoading.add(key);
+            try {
+                const changes = await readCommitChanges(this.app.vault.adapter, root, commit.oid);
+                if (generation !== this.refreshGeneration) return;
+                this.commitChangesCache.set(key, changes);
+                this.applyLoadedCommitChanges(commit.oid, changes);
+            } catch { /* Explicit expansion provides an error and Retry control. */ }
+            finally { this.commitChangesLoading.delete(key); }
+            if (generation === this.refreshGeneration && this.selectedCommitOid === commit.oid) this.render();
+        }
+    }
 
 	private renderChanges(content: HTMLElement): void {
 		if (this.changesRefreshRequired) {
 			const notice = content.createDiv({ cls: "git-sync-refresh-required" });
 			notice.createDiv({ cls: "git-sync-state-title", text: "Changes need refreshing" });
 			notice.createEl("p", {
-				text: `The working tree may have changed after ${this.changesRefreshReason}. Refresh the repository to read the current Changes list.`,
+				text: "Refresh to check the latest file changes.",
 				cls: "git-sync-state-description",
 			});
 			const refresh = notice.createEl("button", {
@@ -963,13 +953,14 @@ export class GitSyncView extends ItemView {
 			commitChangesErrors: this.commitChangesErrors,
 			repositoryPath: this.plugin.settings.repositoryPath.trim(),
 			commitHasMore: this.commitHasMore.get(this.commitSource) ?? false,
-			commitHistoryLoading: this.commitHistoryLoading,
+			commitHistoryLoading: this.commitHistoryLoading || this.commitHistoryRefreshInProgress,
 			repositoryRefreshInProgress: this.repositoryRefreshInProgress,
 		}, {
 			setSource: (source) => {
 				this.commitSource = source;
 				this.selectedCommitOid = null;
 				this.render();
+				if (source === "local" ? !this.commits : !this.remoteCommits) void this.loadCommitHistories("source-switch");
 			},
 			selectCommit: (oid) => {
 				this.selectedCommitOid = oid;
@@ -1034,7 +1025,8 @@ export class GitSyncView extends ItemView {
 
 	private hydrateCommitChanges(commits: LocalCommit[], repositoryPath: string): LocalCommit[] {
 		return commits.map((commit) => {
-			const changes = this.commitChangesCache.get(this.commitChangesCacheKey(commit.oid, repositoryPath));
+			const changes = this.commitChangesCache.get(this.commitChangesCacheKey(commit.oid, repositoryPath))
+                ?? cachedCommitDetails(this.app.vault.adapter, repositoryPath, commit.oid);
 			return changes
 				? { ...commit, changes, changesLoaded: true }
 				: commit;
@@ -1046,7 +1038,7 @@ export class GitSyncView extends ItemView {
 		const generation = this.refreshGeneration;
 		const cacheKey = this.commitChangesCacheKey(commitOid, repositoryPath);
 		if (this.commitChangesLoading.has(cacheKey)) return;
-		const cached = this.commitChangesCache.get(cacheKey);
+		const cached = this.commitChangesCache.get(cacheKey) ?? cachedCommitDetails(this.app.vault.adapter, repositoryPath, commitOid);
 		if (cached) {
 			this.applyLoadedCommitChanges(commitOid, cached);
 			return;
@@ -1296,6 +1288,10 @@ export class GitSyncView extends ItemView {
 					attr: { title: `${selectedCount} of ${folder.descendants.length} visible files selected` },
 				});
 			}
+			const folderStage = row.createEl("button", { cls: "git-sync-folder-stage", attr: { type: "button", "aria-label": `${section === "staged" ? "Unstage" : "Stage"} folder ${folder.path}` } });
+			setIcon(folderStage, section === "staged" ? "minus" : "plus");
+			folderStage.disabled = this.committing || folderActionPending;
+			folderStage.addEventListener("click", () => void this.applyFolderStage(section, folder));
 			const folderMenu = row.createEl("button", {
 				cls: "git-sync-change-menu git-sync-folder-menu",
 				attr: {
@@ -1366,6 +1362,13 @@ export class GitSyncView extends ItemView {
 		directAction.addEventListener("click", () => void this.toggleStage(change));
 		const displayName = change.path.split("/").filter(Boolean).pop() ?? change.path;
 		const path = item.createDiv({ cls: "git-sync-change-path", text: displayName });
+		path.setAttribute("role", "button");
+		path.setAttribute("tabindex", "0");
+		path.setAttribute("aria-label", `Open ${change.path}`);
+		path.addEventListener("click", () => this.openChangedFile(change.path));
+		path.addEventListener("keydown", (event) => {
+			if (event.key === "Enter" || event.key === " ") { event.preventDefault(); this.openChangedFile(change.path); }
+		});
 		path.setAttribute("title", change.path);
 		if (stagePending || fileActionPending) {
 			path.createSpan({
@@ -1621,7 +1624,6 @@ export class GitSyncView extends ItemView {
 			}
 			for (const change of changes) {
 				this.changeSelection.deselect(change.path);
-				this.plugin.recordActivity(`${unstage ? "Unstaged" : "Staged"} ${change.path}.`);
 			}
 			completed = true;
 		} catch (error) {
@@ -1635,7 +1637,7 @@ export class GitSyncView extends ItemView {
 		}
 		if (completed) this.applyKnownStagingState(changes, !unstage);
 		else this.markChangesRefreshRequired(`${unstage ? "unstage" : "stage"} folder`);
-		this.plugin.recordActivity(`${action} completed in ${formatMilliseconds(elapsedMilliseconds(startedAt))} (${changes.length} visible files).`, "METRIC");
+		if (completed) this.plugin.recordActivity(`${action}: ${changes.length} visible files in ${formatMilliseconds(elapsedMilliseconds(startedAt))}.`);
 	}
 
 	private openChangedFile(path: string): void {
@@ -1762,7 +1764,9 @@ export class GitSyncView extends ItemView {
 	}
 
 	private renderChangesActionBar(root: HTMLElement): HTMLElement {
-		const bar = root.createDiv({ cls: "git-sync-bottom-bar" });
+		const bar = root.createDiv({ cls: "git-sync-bottom-bar git-sync-top-actions" });
+		const content = root.querySelector(".git-sync-content");
+		if (content) root.insertBefore(bar, content);
 		const selectAll = bar.createEl("button", {
 			cls: "git-sync-bottom-action",
 			attr: { type: "button", "aria-label": "Select all changed files", title: "Select all" },
@@ -1791,7 +1795,7 @@ export class GitSyncView extends ItemView {
 			cls: "git-sync-bottom-action",
 			attr: { type: "button", "aria-label": "Fetch from remote", title: "Fetch from remote" },
 		});
-		setIcon(refresh, "refresh-cw");
+		setIcon(refresh, "cloud-download");
 		refresh.addEventListener("click", () => void this.plugin.fetchRemote());
 
 		const more = bar.createEl("button", {
@@ -1801,6 +1805,11 @@ export class GitSyncView extends ItemView {
 		setIcon(more, "ellipsis");
 		more.addEventListener("click", (event) => {
 			const menu = new Menu();
+			menu.addItem((item) => item.setTitle("Fetch from remote").setIcon("cloud-download").onClick(() => void this.plugin.fetchRemote()));
+			menu.addItem((item) => item.setTitle("Select all changed files").setIcon("check-square").onClick(() => { this.selectAllChanges(); this.render(); }));
+			menu.addItem((item) => item.setTitle("Add or open repository…").setIcon("folder-plus").onClick(() => new RepositoryFolderModal(this.app, (path) => void this.addOrOpenRepository(path)).open()));
+			menu.addItem((item) => item.setTitle("Clone repository…").setIcon("download").onClick(() => new RepositoryFolderModal(this.app, (path) => this.openCloneRepositoryModal(path)).open()));
+			menu.addSeparator();
 			menu.addItem((item) => item.setTitle("Verify all file contents").setIcon("scan-search")
 				.onClick(() => void this.refreshRepositoryState("verify-contents", true, true)));
 			menu.addItem((item) => item.setTitle("Edit .gitignore").setIcon("file-text")
@@ -1812,6 +1821,9 @@ export class GitSyncView extends ItemView {
 				.onClick(() => this.plugin.forcePushRemote()));
 			menu.showAtMouseEvent(event);
 		});
+		for (const [button, label] of [[selectAll, "Select"], [pull, "Pull"], [push, "Push"], [refresh, "Fetch"], [more, "More"]] as const) {
+			button.createSpan({ cls: "git-sync-bottom-label", text: label });
+		}
 		const repositoryReady = this.repositoryState?.kind === "ready";
 		for (const action of Array.from(bar.querySelectorAll<HTMLButtonElement>("button"))) {
 			action.disabled = !repositoryReady;
@@ -1842,7 +1854,6 @@ export class GitSyncView extends ItemView {
 			}
 			for (const change of changes) {
 				this.changeSelection.deselect(change.path);
-				this.plugin.recordActivity(`${unstage ? "Unstaged" : "Staged"} ${change.path}.`);
 			}
 			completed = true;
 		} catch (error) {
@@ -1856,7 +1867,7 @@ export class GitSyncView extends ItemView {
 		}
 		if (completed) this.applyKnownStagingState(changes, !unstage);
 		else this.markChangesRefreshRequired(unstage ? "unstage all" : "stage all");
-		this.plugin.recordActivity(`${action} completed in ${formatMilliseconds(elapsedMilliseconds(startedAt))} (${changes.length} files).`, "METRIC");
+		if (completed) this.plugin.recordActivity(`${action}: ${changes.length} files in ${formatMilliseconds(elapsedMilliseconds(startedAt))}.`);
 	}
 
 	private async applySelectedStage(section: ChangeSection, visibleChanges: ChangedFile[]): Promise<void> {
@@ -1879,7 +1890,6 @@ export class GitSyncView extends ItemView {
 				await stageFile(this.app.vault.adapter, this.plugin.settings.repositoryPath, selected.map((change) => change.path));
 			}
 			for (const change of selected) {
-				this.plugin.recordActivity(`${unstage ? "Unstaged" : "Staged"} ${change.path}.`);
 				this.changeSelection.deselect(change.path);
 			}
 			completed = true;
@@ -1894,7 +1904,7 @@ export class GitSyncView extends ItemView {
 		}
 		if (completed) this.applyKnownStagingState(selected, !unstage);
 		else this.markChangesRefreshRequired(unstage ? "unstage selected" : "stage selected");
-		this.plugin.recordActivity(`${action} completed in ${formatMilliseconds(elapsedMilliseconds(startedAt))} (${selected.length} files).`, "METRIC");
+		if (completed) this.plugin.recordActivity(`${action}: ${selected.length} files in ${formatMilliseconds(elapsedMilliseconds(startedAt))}.`);
 	}
 
 	private async toggleStage(change: ChangedFile): Promise<void> {
@@ -1995,12 +2005,11 @@ export class GitSyncView extends ItemView {
 	async refreshRemoteHistory(reason = "remote-history-refresh"): Promise<void> {
 		const startedAt = Date.now();
 		const repositoryPath = this.plugin.settings.repositoryPath.trim();
-		if (!repositoryPath || this.repositoryState?.kind !== "ready") {
-			this.markChangesRefreshRequired(reason);
-			return;
-		}
+		if (!repositoryPath || this.repositoryState?.kind !== "ready") return;
 
-		const generation = ++this.refreshGeneration;
+		// History refreshes must not invalidate an in-progress working-tree scan.
+		const generation = ++this.remoteHistoryGeneration;
+		const repositoryGeneration = this.refreshGeneration;
 		this.remoteHistoryLoading = true;
 		if (this.commitSource === "remote") this.render();
 		try {
@@ -2010,19 +2019,19 @@ export class GitSyncView extends ItemView {
 				this.plugin.settings.branchName,
 				this.commitDepth.get("remote") ?? COMMIT_PAGE_SIZE,
 			);
-			if (generation !== this.refreshGeneration || !this.contentEl.isConnected) return;
+			if (generation !== this.remoteHistoryGeneration || repositoryGeneration !== this.refreshGeneration) return;
 			this.remoteCommits = this.hydrateCommitChanges(history.commits, repositoryPath);
 			this.remoteHistoryAvailable = history.available;
 			this.commitHasMore.set("remote", history.hasMore);
 			this.remoteCommitsError = null;
 		} catch (error) {
-			if (generation !== this.refreshGeneration || !this.contentEl.isConnected) return;
+			if (generation !== this.remoteHistoryGeneration || repositoryGeneration !== this.refreshGeneration) return;
 			this.remoteCommits = null;
 			this.remoteHistoryAvailable = false;
 			this.commitHasMore.set("remote", false);
 			this.remoteCommitsError = error instanceof Error ? error.message : "Unable to read remote commits.";
 		} finally {
-			this.remoteHistoryLoading = false;
+			if (generation === this.remoteHistoryGeneration) this.remoteHistoryLoading = false;
 		}
 
 		this.plugin.recordActivity(
@@ -2039,7 +2048,6 @@ export class GitSyncView extends ItemView {
 
 	markChangesRefreshRequired(reason: string): void {
 		this.changesRefreshRequired = true;
-		this.changesRefreshReason = reason;
 		this.changes = null;
 		this.changesError = null;
 		this.changeSelection.clear();
@@ -2084,6 +2092,15 @@ export class GitSyncView extends ItemView {
 	}
 
 	private readChangesForRefresh(repositoryPath: string, reason: string, filepaths?: string[], forceVerify = false): Promise<ChangedFile[]> {
+		// Only the initial scan reuses Obsidian's loaded note metadata. Explicit
+		// refreshes, targeted updates, and Git mutations keep fresh filesystem reads.
+		const loadedStats = new Map<string, Stat>();
+		if (reason === "view-open" && !forceVerify) {
+			for (const file of this.app.vault.getAllLoadedFiles()) {
+				if (file instanceof TFile) loadedStats.set(file.path, { type: "file", ...file.stat });
+				else if (file instanceof TFolder) loadedStats.set(file.path || ".", { type: "folder", size: 0, ctime: 0, mtime: 0 });
+			}
+		}
 		return readChanges(this.app.vault.adapter, repositoryPath, filepaths, (metrics) => {
 			this.plugin.recordActivity(
 				`Changes scan [${reason}; ${filepaths ? `${filepaths.length} paths` : "full"}]: ` +
@@ -2093,7 +2110,7 @@ export class GitSyncView extends ItemView {
 				`${metrics.hashCacheHits} verified hash hits${metrics.cachePersistenceFailed ? "; local hash cache could not be saved" : ""}.`,
 				"METRIC",
 			);
-		}, { forceVerify });
+		}, { forceVerify, loadedStats });
 	}
 
 	private async refreshChangesSnapshot(reason: string): Promise<void> {
@@ -2107,10 +2124,9 @@ export class GitSyncView extends ItemView {
 		this.repositoryRefreshInProgress = true;
 		try {
 			const changes = await this.readChangesForRefresh(repositoryPath, reason);
-			if (generation !== this.refreshGeneration || !this.contentEl.isConnected) return;
+			if (generation !== this.refreshGeneration) return;
 			this.changes = changes;
 			this.changesRefreshRequired = false;
-			this.changesRefreshReason = "";
 			this.changesError = null;
 			const availablePaths = new Set(changes.map((change) => change.path));
 			this.changeSelection.retainAvailablePaths(availablePaths);

@@ -303,3 +303,17 @@ sequenceDiagram
   seams with focused stale-result tests.
 - Build success confirms TypeScript and bundling only; runtime behavior remains
   unverified on the Obsidian host.
+
+## 2026-11-28 module updates
+
+- `src/GitDiff.ts` owns bounded tracked-file diff generation for the provider.
+- `src/CommitHistoryCache.ts` owns validated, bounded persistence of commit
+  summaries, ref previews, and changed-file lists.
+- `GitSyncView` still owns history loading and selection state; the planned
+  `CommitHistoryController` extraction remains open. Refresh-generation and
+  detach handling have focused regression coverage rather than a new view
+  extraction.
+
+## 2026-11-28 Changes scan ownership
+
+Android measurements now justify the previously deferred Changes/refresh extraction. Plan a focused repository-scoped state and scanning owner for startup reconciliation, path updates, and explicit full-scan fallback. The view should present the retained snapshot and checking state while the scan owner handles reads and reconciliation. Preserve nested repository boundaries and generation checks; test repository switches, stale async results, and uncertain state before replacing the current path.

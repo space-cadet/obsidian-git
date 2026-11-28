@@ -40,10 +40,10 @@ export function renderCommitHistoryPanel(
 	header.createDiv({ cls: "git-sync-state-title", text: "Commits" });
 	header.createDiv({
 		cls: "git-sync-commits-count",
-		text: commits ? `${commits.length} ${sourceLabel} commit${commits.length === 1 ? "" : "s"}` : `${sourceLabel} history`,
+		text: commits ? `${commits.length} ${sourceLabel} commit${commits.length === 1 ? "" : "s"}${state.commitHistoryLoading ? " · Checking…" : ""}` : `${sourceLabel} history`,
 	});
 
-	const sourceToggle = content.createDiv({ cls: "git-sync-source-toggle", attr: { role: "tablist" } });
+	const sourceToggle = content.createDiv({ cls: "git-sync-source-toggle", attr: { role: "tablist", "aria-label": "Commit history source" } });
 	for (const source of ["local", "remote"] as const) {
 		const button = sourceToggle.createEl("button", {
 			text: source === "local" ? "Local" : "Remote",
@@ -90,12 +90,12 @@ export function renderCommitHistoryPanel(
 		return;
 	}
 
-	if (state.commitsError) {
+	if (state.source === "local" && state.commitsError) {
 		content.createEl("p", { text: state.commitsError, cls: "git-sync-state-description" });
 		addRefreshButton(content, state.repositoryRefreshInProgress, actions.refreshRepository);
 		return;
 	}
-	if (!state.commits) {
+	if (state.source === "local" && !state.commits) {
 		content.createEl("p", {
 			text: "Reading local commit history…",
 			cls: "git-sync-state-description",
@@ -169,7 +169,7 @@ function renderCommitList(
 		const meta = summary.createDiv({ cls: "git-sync-commit-meta" });
 		meta.createSpan({ cls: "git-sync-commit-oid", text: commit.oid.slice(0, 7) });
 		meta.createSpan({ cls: "git-sync-commit-author", text: commit.author.name || "Unknown author" });
-		const time = meta.createSpan({ cls: "git-sync-commit-time", text: formatRelativeCommitTime(commit.author.timestamp) });
+		const time = meta.createEl("time", { cls: "git-sync-commit-time", text: formatRelativeCommitTime(commit.author.timestamp), attr: { datetime: new Date(commit.author.timestamp * 1000).toISOString() } });
 		time.setAttribute("title", formatCommitTimestamp(commit.author.timestamp));
 		const chevron = button.createSpan({ cls: "git-sync-commit-chevron" });
 		setIcon(chevron, selected ? "chevron-down" : "chevron-right");
@@ -200,8 +200,11 @@ function renderCommitDetails(
 			cls: loadingError ? "git-sync-commit-files-error" : "git-sync-commit-files-loading",
 			text: loadingError ? `Unable to load changed files: ${loadingError}` : "Loading changed files…",
 		});
-		actions.loadCommitChanges(commit.oid);
-		return;
+		if (loadingError) {
+            const retry = details.createEl("button", { cls: "git-sync-commit-retry", text: "Retry", attr: { type: "button" } });
+            retry.addEventListener("click", () => actions.loadCommitChanges(commit.oid));
+        } else actions.loadCommitChanges(commit.oid);
+        return;
 	}
 
 	const filesTitle = details.createDiv({ cls: "git-sync-commit-files-title", text: `Changed files (${commit.changes.length})` });
@@ -214,6 +217,7 @@ function renderCommitDetails(
 		const row = files.createEl("li");
 		const status = row.createSpan({ cls: "git-sync-commit-file-status", text: commitFileCode(file.status) });
 		status.setAttribute("data-commit-file-status", file.status);
+		status.setAttribute("aria-label", file.status);
 		row.createSpan({ cls: "git-sync-commit-file-path", text: file.path });
 	}
 	filesTitle.setAttribute("aria-hidden", "true");

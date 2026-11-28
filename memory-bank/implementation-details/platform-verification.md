@@ -47,8 +47,9 @@ verified the Log and Changes behavior.
   pushed in `8a90e91`, after which the user observed the Changes panel rendering.
 - The user verified the pushed Remote commits view and confirmed that Pull and
   Push work from the Changes toolbar.
-- Platform-specific desktop, Android, and iOS results are not identified in the
-  current evidence and should be recorded separately when tested.
+- Earlier platform-specific results were not identified in the current evidence.
+  The 2026-11-28 Android install/reload smoke is recorded below; complete
+  platform workflow acceptance still needs separate results.
 - The final tuning sequence passed the production build and `git diff --check`;
   local HEAD and `origin/codex/kiss-restart` both resolve to `574633a`.
 - Latency evidence remains diagnostic: controlled cold/warm measurements in the
@@ -67,3 +68,14 @@ verified the Log and Changes behavior.
 - These are user-reported installed-host checks for the tested actions; they do
   not close the separate Android/iOS identity, install/reload, or large-vault
   acceptance gates.
+
+## 2026-11-28 Android install/reload
+
+Installed the working-tree `main.js`, `styles.css`, and `manifest.json` directly
+in the `typora-notes` vault's plugin folder on a OnePlus Nord 4 (CPH2661), then
+reloaded the full Obsidian app. The build and 59-test suite passed during this
+session. This is Android install/reload evidence; no complete multi-repository
+workflow or iOS acceptance was recorded. The Obsidian version was not captured.
+
+The plugin updater's GitHub API request returned an unauthenticated rate-limit
+error; the direct install worked around it and did not verify updater behavior.

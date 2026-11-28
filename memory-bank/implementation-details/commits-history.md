@@ -30,9 +30,9 @@ repository has no configured or reachable remote.
 
 ## KISS boundary
 
-History is read-only and paginated at 100 commits per source. Branch trees and
-broad history caches remain out of scope; expanded commit details use a small
-per-view cache because they are explicitly requested by the user.
+History is read-only and paginated at 30 commits per source. A bounded
+persistent cache stores commit metadata and requested changed-file lists, but
+not note contents or full patches. Branch trees remain out of scope.
 
 ## Verification
 
@@ -44,3 +44,17 @@ per-view cache because they are explicitly requested by the user.
 - The user verified that the Remote commits display works in the pushed build.
 - Installed-host verification of the complete history workflow remains a
   separate platform record.
+
+## 2026-11-28 Persistent history cache and mobile layout
+
+Commit summaries and changed-file lists are persisted as bounded metadata in
+Obsidian local storage; note contents and full patches are not cached. The cache
+keeps at most 12 history windows, 24 ref previews, and 100 detail lists within
+a 1 MB budget. It validates stored commit identifiers and file records before
+use. The page size is now 30, and the compact Local/Remote selector stays below
+the Commits heading.
+
+The user still sees Remote history load again on each visit. A cached preview
+can appear before ref validation, but the repeated load behavior remains open
+and should not be described as fixed. Keep the “Changes need refreshing” state
+separate from history-only refreshes unless the working tree is actually stale.

@@ -1,29 +1,49 @@
 # Active Context
 
-*Last Updated: 2026-10-31 15:26:08 IST*
+*Last Updated: 2026-11-28 17:13:03 IST*
 
-## Current Focus
+## Current Focus — 2026-11-28
 
-- **T16** — source now supports repository registry/selection, add/open/init,
-  clone, local operations/history, per-repository settings/credentials, captured
-  remote/provider targets, and mutation coordination. Named remotes, merge
-  recovery, full desktop workflow, and mobile acceptance remain open; desktop
-  install/reload and UI smoke are recorded. Settings now labels the vault root
-  consistently with the sidebar.
-- **T17** — local branch list/create/switch and restore from index are in source
-  with focused tests. Tags, branch rename/delete/tracking, and restore from a
-  chosen commit remain open.
-- **T14/T15** — cross-cutting support: T14 review/extractions follow feature
-  seams; T15 owns the shared test runner and CI gate
-- **T4, T5, T7, T8, T9, T10** — Changes, Activity, remote operations, release
-  publication, progress feedback, and platform/performance verification remain
-  active
-- **Completed (2026-09-18)** — T11 deletion-aware staging, T12 Integration
-  Provider API (read-only slice), T13 provider snapshot cache, T39b git write
-  tools (stage/commit/pull/push). The integration provider is the new
-  capability surface consumed by obsidian-ai.
+- **T4/T3/T10/T14/T15** — Changes scanning remains too slow on Android even after optimizations: 10.4 seconds for initial view open and about 26.8 seconds for explicit refresh in the current vault. A focused repository-scoped state/reconciliation rewrite is the next performance task; larger-repository acceptance is still open. Latest synthetic/local test run reported 66 passing.
+
+- **T4/T6/T10/T16** — Mobile Changes and Commits layouts are compact, with a
+  one-line repository header, visible row staging shortcuts, and no fixed
+  bottom action bar. Android installation and full-app reload were recorded;
+  full multi-repository acceptance is still open.
+- **T6** — Commit history has a bounded persistent metadata cache and 30-item
+  pages. The user still sees Remote history reload on every visit; this remains
+  the immediate unresolved issue.
+- **T12/T39b** — The provider now includes diff, diffstat, unstage, and confirmed
+  restore tools. The larger requested tool and note-aware workflow list remains
+  incomplete.
+- **T3/T5/T14/T15** — Packed-object status handling, operation-level Log
+  summaries, two focused helper modules, and added regression coverage landed.
+- **T9** — GitHub's unauthenticated API rate limit blocked updater discovery on
+  device; direct plugin-folder installation bypassed the updater.
+- **T17** — Branch/tag and restore-from-commit items remain open as before.
+
+## Prior Focus — 2026-10-31
+
+- T16/T17 multi-repository source work, T14 modularity, and T15 test coverage
+  remain active. Existing repository, clone, branch, index-restore, mutation
+  coordination, and migration work is recorded below.
 
 ## Current State
+
+On 2026-11-28, mobile Changes/Commits controls were tightened, a persistent
+history metadata cache was added, and full refresh handling was fixed for a
+temporarily detached mobile sidebar. The page size is 30. The user still reports
+Remote history loading again on every visit; the cache has not resolved that
+behavior. The “Changes need refreshing” prompt seen during the remote-cache flow
+also needs its trigger clarified. `pnpm test` passed 59 tests with the production
+build. The build was installed into the Android vault plugin folder and the
+full Obsidian app reloaded; this was not full multi-repository acceptance.
+
+The integration provider now exposes `git.diff`, `git.diff_stat`, `git.unstage`,
+and `git.restore`, alongside repository listing and existing capabilities.
+Automatic note snapshots, per-note history, note-aware commit messages,
+folder-scoped actions, ignore defaults, rendered wiki-link diffs, pre-commit
+link checks, and the remaining Git tools are still unimplemented.
 
 The source now contains multi-selection, filtering/sorting, file overflow
 actions, targeted Changes reconciliation, paginated Activity and commit
@@ -109,20 +129,27 @@ full repository workflow and mobile acceptance remain open.
 - Treat mobile-incompatible remote paths as an explicit compatibility boundary:
   skip and report them on mobile, while preserving complete checkout behavior
   on desktop.
-- Provider write tools take explicit vault-relative paths only; no stage-all.
+- `git.stage` keeps its explicit vault-relative path contract; `git.unstage` and
+  `git.restore` use explicit repository-relative paths, with confirmation for
+  restore. No stage-all tool is exposed.
 - The snapshot cache must be invalidated by every new mutation capability.
 
 ## Next Actions
 
-1. T16d/e: add named remote/upstream controls and scoped merge/conflict recovery
+1. Design and implement a repository-scoped Changes state/scanning owner with
+   startup reconciliation, path-scoped updates, and authoritative full-scan
+   fallback; measure larger repositories under T10 and add T15 coverage.
+2. T16d/e: add named remote/upstream controls and scoped merge/conflict recovery
    with focused remote and recovery tests.
-2. T16b/T17: add remote default-branch/shallow clone handling, tags, branch
+3. T16b/T17: add remote default-branch/shallow clone handling, tags, branch
    rename/delete/tracking, and restore from a chosen commit as capacity allows.
-3. T16c/T14: extract history loading/cache/paging behind a repository-scoped
+4. T16c/T14: extract history loading/cache/paging behind a repository-scoped
    controller and test late results across repository/ref changes.
-4. Complete desktop multi-repository workflow acceptance in a safe vault
-   without a vault-root repository; record Android and iOS separately under
-   T10.
+5. Complete desktop and Android multi-repository workflow acceptance in a safe
+   vault, and record iOS separately under T10.
+6. Continue the remaining provider tools and decide whether note snapshots,
+   per-note history, note-aware commits, and rendered/link-checked diffs need a
+   separate task owner.
 5. Keep cancellation and large-vault timing open until a concrete acceptance
    workflow is available.
 

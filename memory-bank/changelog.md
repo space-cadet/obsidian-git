@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-11-28
+
+- Tightened the mobile Git Sync header and Changes controls; added direct
+  file/folder Stage/Unstage shortcuts and removed the unused bottom action bar. - T1, T4, T10, T16
+- Added bounded persistent Local/Remote commit metadata caching, compact
+  30-item history pages, and refresh-concurrency fixes. Remote history still
+  reloads on each visit in the current device report. - T6, T10
+- Added provider `git.diff`, `git.diff_stat`, `git.unstage`, and `git.restore`;
+  reduced bulk Activity noise to one operation summary. - T5, T12, T39b
+- Fixed status reads when `HEAD` exists only in a packed object; added cache,
+  diff, and refresh regression tests. Local suite: 59 tests plus production
+  build passed. - T3, T14, T15
+- Installed plugin files directly into the Android vault plugin folder and
+  reloaded the full Obsidian app. The updater's GitHub API request was rate
+  limited; direct installation bypassed it. - T9, T10
+
 ## 2026-10-31
 
 - Added a vault-scoped multi-repository registry with legacy migration,

@@ -1,3 +1,4 @@
+import { configureCommitHistoryCache } from "./CommitHistoryCache";
 import { Notice, Plugin } from "obsidian";
 import { GIT_BRANCH, GIT_COMMIT_HASH } from "./build-info";
 import { createIntegrationProvider } from "./integrationProvider";
@@ -61,6 +62,11 @@ export default class GitSyncPlugin extends Plugin {
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
+        const historyCacheKey = `${this.manifest.id}:commit-history-v1`;
+        let savedHistory: unknown;
+        try { savedHistory = this.app.loadLocalStorage(historyCacheKey); } catch { /* Start uncached. */ }
+        configureCommitHistoryCache(this.app.vault.adapter, savedHistory, value => this.app.saveLocalStorage(historyCacheKey, value));
+
 		const cacheKey = `${this.manifest.id}:verified-hashes-v1`;
 		let savedHashes: unknown;
 		try { savedHashes = this.app.loadLocalStorage(cacheKey); } catch { /* Start uncached if local storage is unavailable. */ }

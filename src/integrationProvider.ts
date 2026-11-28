@@ -1,3 +1,4 @@
+import { readDiff } from "./GitDiff";
 import type { App } from "obsidian";
 import {
 	commitChanges,
@@ -7,6 +8,8 @@ import {
 	readCommits,
 	readRepositorySnapshot,
 	stageFile,
+	unstageFiles,
+	restoreFilesFromIndex,
 	type ChangedFile,
 } from "./repository";
 import {
@@ -55,7 +58,7 @@ interface IntegrationCapability {
 	id: string;
 	title: string;
 	description: string;
-	risk: "read" | "write" | "remote-write";
+	risk: "read" | "write" | "remote-write" | "destructive";
 	inputSchema: Record<string, unknown>;
 	execute: CapabilityExecute;
 }
@@ -150,7 +153,7 @@ export function createIntegrationProvider(plugin: GitSyncPluginLike): {
 		id: string;
 		title: string;
 		description: string;
-		risk: "read" | "write" | "remote-write";
+		risk: "read" | "write" | "remote-write" | "destructive";
 		inputSchema: Record<string, unknown>;
 		execute: CapabilityExecute;
 	}>;
@@ -174,6 +177,63 @@ export function createIntegrationProvider(plugin: GitSyncPluginLike): {
 	};
 
 	const capabilities: IntegrationCapability[] = [
+        ...(["diff", "diff_stat"] as const).map((kind): IntegrationCapability => ({
+            id: `git.${kind}`, title: kind === "diff" ? "Read file diffs" : "Diff line counts",
+            description: "Compare tracked index and working files (mode=unstaged), HEAD and index (mode=staged), or two refs (mode=range). For reviewing a pending commit use staged. Untracked files are excluded, matching Git diff. Prefer a repository-relative file or folder path in large vaults. Never read private plugin configuration: use git.repositories to discover repository IDs. Binary files are identified. Output is bounded; retry with a narrower path if a limit is reached. Counts describe the displayed contiguous replacement hunk.",
+            risk: "read",
+            inputSchema: { type: "object", properties: {
+                mode: { type: "string", enum: ["unstaged", "staged", "range"], default: "unstaged", description: "Use staged to review the next commit; unstaged compares tracked working files to the index." },
+                from: { type: "string" }, to: { type: "string" }, path: { type: "string" },
+                maxChars: { type: "number", minimum: 1000, maximum: 50000, default: 20000, description: "Maximum response characters. Longer output is explicitly marked partial; use a narrower path to review the remainder." },
+            }, additionalProperties: false },
+            execute: async (args) => guard(args, async (repo) => {
+                if (args.mode !== undefined && ["unstaged", "staged", "range"].indexOf(String(args.mode)) === -1) return { error: "Invalid diff mode." };
+                const files = await readDiff(repo.adapter, repo.repositoryPath, {
+                    mode: args.mode as "unstaged" | "staged" | "range" | undefined,
+                    from: typeof args.from === "string" ? args.from : undefined,
+                    to: typeof args.to === "string" ? args.to : undefined,
+                    path: typeof args.path === "string" ? args.path : undefined,
+                });
+                const content = kind === "diff" ? files.map(file => file.patch).join("\n")
+                    : files.map(file => `${file.path}: ${file.binary ? "binary" : `+${file.added} -${file.removed}`}`).join("\n");
+                const maxChars = typeof args.maxChars === "number" && Number.isFinite(args.maxChars)
+                    ? Math.max(1000, Math.min(50000, Math.floor(args.maxChars))) : 20000;
+                if (content.length > maxChars) {
+                    const cut = content.lastIndexOf("\n", maxChars);
+                    return { success: true, content: content.slice(0, cut > 0 ? cut : maxChars) + "\n\n[PARTIAL DIFF: response limit reached. This is not the complete patch. Use git.diff_stat to choose a file or folder, then call git.diff with path to review the remaining changes.]" };
+                }
+                return { success: true, content: content || "No differences." };
+            }),
+        })),
+
+		...(["unstage", "restore"] as const).map((operation): IntegrationCapability => ({
+			id: `git.${operation}`,
+			title: operation === "unstage" ? "Unstage files" : "Restore files from index",
+			description: operation === "unstage"
+				? "Unstage explicit repository-relative files, preserving working copies."
+				: "Discard unstaged edits in explicit repository-relative files by restoring the index version. Requires confirmed=true after the user approves these paths. Preserves staged changes.",
+			risk: operation === "restore" ? "destructive" : "write",
+			inputSchema: {
+				type: "object",
+				properties: {
+					paths: { type: "array", items: { type: "string" }, minItems: 1, maxItems: MAX_FILES },
+					...(operation === "restore" ? { confirmed: { type: "boolean", description: "True only after user approval to discard unstaged edits in these files." } } : {}),
+				},
+				required: operation === "restore" ? ["paths", "confirmed"] : ["paths"],
+				additionalProperties: false,
+			},
+			execute: async (args) => guard(args, async (repo) => {
+				if (!Array.isArray(args.paths) || args.paths.length === 0 || args.paths.length > MAX_FILES || args.paths.some(path => typeof path !== "string" || !path.trim())) {
+					return { error: `paths must contain 1–${MAX_FILES} explicit repository-relative files.` };
+				}
+				if (operation === "restore" && args.confirmed !== true) return { error: "User confirmation is required before discarding unstaged edits." };
+				const paths = [...new Set((args.paths as string[]).map(path => path.trim()))];
+				await (operation === "unstage" ? unstageFiles : restoreFilesFromIndex)(repo.adapter, repo.repositoryPath, paths);
+				await plugin.refreshIntegrationStage?.(paths, repo.repositoryPath);
+				return { success: true, content: `${operation === "unstage" ? "Unstaged" : "Restored from index"}:\n${paths.join("\n")}` };
+			}),
+		})),
+
 			{
 				id: "git.status",
 				title: "Repository status",

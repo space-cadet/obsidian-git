@@ -3,7 +3,8 @@
 *Created: 2026-10-31 13:41:41 IST*
 *Last Updated: 2026-10-31 15:26:08 IST*
 
-**State:** acceptance plan; no installed T16 mobile acceptance yet.
+**State:** Android install/reload smoke recorded 2026-11-28; no complete
+installed T16 mobile workflow acceptance yet.
 **Owners:** Each feature in [T16](../tasks/T16.md) and [T17](../tasks/T17.md), [T15](../tasks/T15.md) automated coverage,
 and [T10](../tasks/T10.md) platform acceptance.
 
@@ -99,3 +100,12 @@ T16 merely because the selector works or the automated suite passes.
 
 See [architecture](multi-repository-architecture.md) and
 [workflow limitations](multi-repository-git-workflows.md).
+
+## 2026-11-28 Android smoke check
+
+The current working-tree build was installed directly into the
+`typora-notes` vault plugin folder on a OnePlus Nord 4 (CPH2661), and the full
+Obsidian app was reloaded. The compact Changes/Commits UI loaded. Repository
+switching, multi-repository operations, and the remaining T16 workflows were
+not exercised on the device; iOS remains unverified. See T10 for the device
+install record.

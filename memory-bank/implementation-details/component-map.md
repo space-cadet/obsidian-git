@@ -94,3 +94,14 @@ cover two-repository local isolation, integration-provider IDs, local branch
 switching, index restore, nested boundaries, packed refs, path safety, and
 mutation coordination. The running Obsidian 1.14.5 host still has the earlier
 plugin build, so the new repository controls have not received visual acceptance.
+
+### Source and Android update — 2026-11-28
+
+The mobile Changes/Commits layout now uses compact repository controls, direct
+row staging shortcuts, and no fixed bottom toolbar. `src/GitDiff.ts` owns
+bounded provider diff generation; `src/CommitHistoryCache.ts` owns validated,
+bounded persistent history metadata. `GitSyncView` still owns history loading
+and state, so the planned controller extraction remains open. The local suite
+reached 59 tests and the production build passed. Plugin files were installed
+in the Android vault folder and Obsidian was fully reloaded; full mobile
+multi-repository acceptance remains open.

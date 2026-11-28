@@ -1,18 +1,18 @@
 # Session Cache
 
 *Created: 2026-09-05 23:35:25 IST*
-*Last Updated: 2026-10-31 15:26:08 IST*
+*Last Updated: 2026-11-28 18:52:10 IST*
 
-**Started**: 2026-10-31 13:00 IST
-**Focus Task**: T16/T17 Multi-Repository Source Implementation
-**Session File**: `sessions/2026-10-31-day.md`
+**Started**: 2026-11-28 (IST; start time not recorded)
+**Focus Task**: T3/T4/T10/T14/T15 Changes scan performance and mobile Git Sync follow-up
+**Session File**: `sessions/2026-11-28-afternoon.md`
 **Status**: 🔄 Active: 13, Paused: 0, Completed: 5
 
 ## Overview
 
 - Active: 13 | Paused: 0 | Completed: 5
-- Last Session: 2026-10-05
-- Current Period: day
+- Last Session: 2026-10-31
+- Current Period: afternoon
 
 ## Active Tasks
 
@@ -29,6 +29,11 @@ Build the new visual shell first so every later component has a stable visual an
 **Context**: Build the Settings panel immediately after the shell with only the configuration needed by the working plugin.
 **Progress**:
 Build the Settings panel immediately after the shell with only the configuration needed by the working plugin.
+
+### T4: Changes Panel
+**Status:** 🔄 **IN PROGRESS**
+**Last Active:** 2026-11-28 18:52 IST
+**Context**: Initial scan improved to 10.4 seconds on Android; explicit refresh remains around 26.8 seconds. Focused repository-scoped scan/state redesign is next.
 
 ### T14: META — Code Quality, Review, and Modularity
 **Status:** 🔄 **IN PROGRESS**
@@ -98,6 +103,9 @@ desktop/mobile workflow acceptance remain open.
 3. 🔄 Add tag workflows and remaining branch/restore behavior; record host acceptance.
 
 ## Next Session Focus
+
+1. T4/T3/T14: Plan and build repository-scoped Changes state, startup reconciliation, and path-scoped updates with a full-scan fallback.
+2. T15/T10: Verify hidden/deleted/ignored paths, closed-app changes, staging, repository switches, and performance on larger repositories.
 
 1. T16d/e: Add named remote/upstream configuration and merge/conflict recovery with focused tests.
 2. T17: Add tags, branch rename/delete/tracking, and restore from selected commits.
@@ -390,3 +398,24 @@ desktop/mobile workflow acceptance remain open.
 
 - Planning complete; implementation pending. Next: T16a repository management.
 - Commit message covers this session's T16/T17 documentation and assessment only. Shared files require selected hunks; other-session T14/T15 source/tests/docs remain excluded. See today's session closeout for the scope handoff.
+
+## 2026-11-28 Session Update — 17:13 IST
+
+- T1/T4: Reworked the mobile header and Changes action placement; added
+  per-file/folder Stage/Unstage shortcuts and removed the fixed bottom bar.
+- T3: Fixed status reads for packed HEAD objects and added a regression test.
+- T5: Bulk operations now create one Activity summary instead of per-file
+  entries.
+- T6: Added bounded persistent commit metadata/details caching and reduced the
+  page size to 30. The user still sees Remote history reload on each visit; the
+  cause is unresolved.
+- T12/T39b: Added `git.diff`, `git.diff_stat`, `git.unstage`, and confirmed
+  `git.restore`. Other requested Git tools and note-aware workflows remain.
+- T14/T15: Added `GitDiff` and `CommitHistoryCache`; 59 tests and production
+  build passed. The history-controller extraction remains open.
+- T10/T16: Installed plugin files directly into the Android vault plugin
+  folder and reloaded the full Obsidian app. This is install/reload smoke only;
+  full Android workflow and iOS acceptance remain open.
+- T9: GitHub's public API rate limit blocked the updater check; direct install
+  bypassed it. DeepSeek's intermittent TypeError also remains unexplained after
+  scoped Chat Lab Git calls succeeded.

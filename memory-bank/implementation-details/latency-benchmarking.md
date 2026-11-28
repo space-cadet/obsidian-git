@@ -110,7 +110,7 @@ Initial view open and repository refreshes from the Changes tab inspect the
 repository and read the complete Changes status, but defer commit history.
 Opening the Commits tab loads local and remote history on demand. Refreshes
 while Commits is active still reload both histories. Each history query starts
-at 100 entries and requests one extra entry to determine whether another page
+at 30 entries and requests one extra entry to determine whether another page
 exists.
 
 The full status read remains authoritative for discovering unknown
@@ -210,3 +210,24 @@ across the whole vault.
 - `f66ccd2`, `a62f427` — staging/index batching and Push scan removal.
 - `8bbd5ce`, `99361f6`, `574633a` — truthful remote phases and deferred/manual
   Changes refresh policy.
+
+## 2026-11-28 refresh and history-cache work
+
+- Full Changes refresh no longer exits just because Obsidian temporarily
+  detached the sidebar DOM. Independent generation counters prevent remote
+  history refreshes from invalidating a full repository refresh.
+- Commit history uses a bounded persistent metadata cache and a 30-commit page.
+  It can show a cached preview while validating the current ref; commit file
+  lists are retained separately and loaded lazily.
+- One Android observation after the refresh fix was about 22 seconds for 67
+  changed paths. This is a single device observation, not a controlled
+  before/after benchmark.
+- The user continues to see Remote history reload each time the source is
+  revisited, despite the cache. Its trigger is unresolved. Also investigate the
+  “Changes need refreshing” prompt seen during the remote-cache flow.
+
+## 2026-11-28 Changes scan follow-up
+
+Successive Android builds reduced initial Changes scan time from 25.4 seconds to 14.9 seconds and then 10.4 seconds. The latest scan made 353 metadata requests, down from 3,326, and returned seven files matching an explicit refresh. A separate explicit refresh still took 26.8 seconds. The counts and times are observations from typora-notes on a OnePlus Nord 4; they are not a controlled large-repository benchmark.
+
+The next performance step is a repository-scoped state and reconciliation component with path updates for known events and an authoritative full-scan fallback. Preserve existing freshness semantics and measure startup, single-file changes, external edits while closed, explicit refresh, and repository sizes beyond this vault.

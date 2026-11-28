@@ -14,11 +14,16 @@ through obsidian-ai's provider registry.
 
 | Capability | Risk | Notes |
 |------------|------|-------|
+| `git.repositories` | read | Registered vault repositories and selected repository |
 | `git.status` | read | compact text status |
 | `git.changed_files` | read | changed file list |
 | `git.log` | read | commit history |
 | `git.commit_changes` | read | files changed in a commit; accepts short hashes via `expandOid` |
+| `git.diff` | read | staged, unstaged, or ref-range patch; optional path filter |
+| `git.diff_stat` | read | displayed-hunk line counts per file |
 | `git.stage` | write | explicit vault-relative paths only; missing paths stage as deletions (no stage-all) |
+| `git.unstage` | write | explicit repository-relative paths; preserves working copies |
+| `git.restore` | destructive | restore explicit files from the index after `confirmed: true`; preserves staged changes |
 | `git.commit` | write | requires message; returns hash; author from Git Sync settings |
 | `git.pull` | write | reuses the plugin's pull/auth path |
 | `git.push` | write | reuses the plugin's push/auth path |
@@ -32,7 +37,7 @@ actionable errors, not throws.
   capabilities and formats results.
 - `src/repository.ts` — `stageFile` routes missing paths to `git.remove`
   (T11); `readCommitChanges` resolves short hashes (T12); shared
-  snapshot cache (T13) with invalidation on stage/commit/pull/push
+  snapshot cache (T13) with invalidation on stage/unstage/restore/commit/pull/push
   (extended by T39b).
 - Registration from `src/main.ts`; successful `git.stage` calls notify open Git Sync views with the affected paths.
 
@@ -59,3 +64,21 @@ points: stage, commit, pull, push.
 Credentials and auth never leave obsidian-git. The provider only wraps
 operations the plugin already performs for its own UI; obsidian-ai's
 auto-execute toggle is the approval gate on the consumer side.
+
+## 2026-11-28 capability notes
+
+The provider now registers 13 capabilities across repository listing, reads,
+local writes, and remote sync. `git.diff` compares tracked worktree-to-index,
+index-to-HEAD, or two refs; untracked files are excluded. Path filtering is
+available, with a 200-file walk cap and explicit partial-output notice at the
+requested character limit (1,000–50,000 characters). Diff hunks are a single
+contiguous replacement block, so counts may be coarse for non-adjacent edits.
+
+`git.unstage` accepts explicit repository-relative paths and preserves the
+working copy. `git.restore` writes the index version to those paths, requires
+`confirmed: true`, and preserves staged changes. Both use the provider's
+repository context and refresh the open Changes view. Broader tools such as
+show, blame, reflog, stash, clean, branch, fetch, remote, tag, and conflict
+resolution are not implemented yet. Note snapshots, per-note history,
+note-aware commits, folder-scoped actions, ignore defaults, rendered wiki-link
+diffs, and pre-commit link checks also remain open product work.

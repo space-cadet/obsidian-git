@@ -232,3 +232,109 @@ test("explicit content verification bypasses all shortcuts and repairs a preserv
 	assert.deepEqual(changes, [{ path, status: "Modified", staged: false }]);
 	assert.deepEqual((await scan(adapter)).changes, changes);
 });
+
+test("status scans can discover packed HEAD objects without exposing metadata as changes", async () => {
+ const adapter = await fixture();
+ const fs = new ObsidianGitFs(adapter, ".");
+ const oid = await git.resolveRef({ fs, dir: ".", ref: "HEAD" });
+ const packed = await git.packObjects({ fs, dir: ".", oids: [oid], write: true });
+ assert.ok(packed.filename);
+ await git.indexPack({ fs, dir: ".", filepath: `.git/objects/pack/${packed.filename}` });
+ await adapter.remove(`.git/objects/${oid.slice(0, 2)}/${oid.slice(2)}`);
+ const changes = await readChanges(adapter, ".");
+ assert.equal(changes.some(change => change.path.startsWith(".git/")), false);
+ assert.equal(changes.length, 0);
+ await adapter.write("notes/file-0.md", "changed\n");
+ assert.equal((await readChanges(adapter, ".", ["notes/file-0.md"])).length, 1);
+});
+
+test('status reads are bounded while independent metadata readers remain responsive', async () => {
+ const adapter = new MemoryAdapter();
+ let active = 0, peak = 0;
+ const release = [];
+ adapter.stat = async () => {
+  active++; peak = Math.max(peak, active);
+  await new Promise(resolve => release.push(resolve));
+  active--;
+  return { type: 'file', size: 1, ctime: 0, mtime: 0 };
+ };
+ const fs = new ObsidianGitFs(adapter, '.', { filepaths: ['.'] });
+ const pending = Array.from({ length: 80 }, (_, i) => fs.promises.stat(`.git/object-${i}`));
+ for (let i = 0; i < 20; i++) await Promise.resolve();
+ assert.equal(active, 32);
+ const metadata = new ObsidianGitFs(adapter);
+ const history = metadata.promises.stat('.git/HEAD');
+ for (let i = 0; i < 10; i++) await Promise.resolve();
+ assert.equal(active, 33, 'history must bypass the status queue');
+ while (release.length) {
+  release.splice(0).forEach(resolve => resolve());
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+ }
+ await Promise.all([...pending, history]);
+ assert.equal(peak, 33);
+ assert.equal(active, 0);
+});
+
+test('initial scans reuse loaded note metadata, discover new files, and keep explicit refresh fresh', async () => {
+ const adapter = await fixture();
+ configureStatusCache(adapter, null, () => {});
+ await scan(adapter);
+ const loadedStats = new Map();
+ for (let i = 0; i < 8; i++) loadedStats.set(`notes/file-${i}.md`, await adapter.stat(`notes/file-${i}.md`));
+ await adapter.write('notes/new.md', 'new');
+ await adapter.remove('notes/file-7.md');
+ adapter.reset();
+ const initial = await readChanges(adapter, '.', undefined, undefined, { loadedStats });
+ assert.ok(initial.some(file => file.path === 'notes/new.md' && file.status === 'Untracked'));
+ assert.ok(initial.some(file => file.path === 'notes/file-7.md' && file.status === 'Deleted'));
+ assert.ok(!adapter.stats.includes('notes/file-0.md'));
+ await adapter.write('notes/file-0.md', 'external edit');
+ adapter.reset();
+ const fresh = await readChanges(adapter, '.', undefined, undefined, { loadedStats, forceVerify: true });
+ assert.ok(adapter.stats.includes('notes/file-0.md'));
+ assert.ok(fresh.some(file => file.path === 'notes/file-0.md' && file.status === 'Modified'));
+});
+
+test('ignored directories are skipped before listing but tracked ignored files remain visible', async () => {
+ const adapter = await fixture();
+ await adapter.write('.gitignore', 'ignored/\n');
+ await adapter.write('ignored/tracked.md', 'tracked');
+ // Commit it despite the later ignore rule.
+ await adapter.write('.gitignore', '');
+ await stageFile(adapter, '.', 'ignored/tracked.md');
+ await commitChanges(adapter, '.', 'Tracked ignored file', { name: 'Test', email: 'test@example.com' });
+ await adapter.write('.gitignore', 'ignored/\nignored-only/\n');
+ await adapter.write('ignored/tracked.md', 'edited');
+ await adapter.write('ignored-only/new.md', 'ignored');
+ const listed = [];
+ const original = adapter.list.bind(adapter);
+ adapter.list = path => { listed.push(path); return original(path); };
+ const changes = await readChanges(adapter, '.');
+ assert.ok(changes.some(file => file.path === 'ignored/tracked.md' && file.status === 'Modified'));
+ assert.ok(!changes.some(file => file.path.startsWith('ignored-only/')));
+ assert.ok(!listed.includes('ignored-only'));
+ assert.deepEqual(changes, await reference(adapter));
+ // HEAD still protects the folder after its tracked file is removed from index.
+ await git.remove({ fs: new ObsidianGitFs(adapter), dir: '.', filepath: 'ignored/tracked.md' });
+ const deleted = await readChanges(adapter, '.');
+ assert.ok(deleted.some(file => file.path === 'ignored/tracked.md' && file.staged));
+});
+
+test('loaded note scans do not add native metadata requests for every note', async () => {
+ const adapter = new ObservedAdapter();
+ await initializeRepository(adapter, '.');
+ const loadedStats = new Map();
+ for (let i = 0; i < 2000; i++) {
+  const path = `notes/note-${i}.md`;
+  await adapter.write(path, 'note');
+  loadedStats.set(path, await adapter.stat(path));
+ }
+ loadedStats.set('notes', { type: 'folder', size: 0, ctime: 0, mtime: 0 });
+ adapter.reset();
+ let metrics;
+ const changes = await readChanges(adapter, '.', undefined, value => { metrics = value; }, { loadedStats });
+ assert.equal(changes.length, 2000);
+ assert.equal(adapter.stats.filter(path => path.startsWith('notes/')).length, 0);
+ assert.equal(metrics.worktreeFileReads, 0);
+ assert.ok(metrics.statCalls < 20, `expected bounded metadata reads, got ${metrics.statCalls}`);
+});

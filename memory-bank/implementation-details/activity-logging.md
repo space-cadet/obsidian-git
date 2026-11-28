@@ -47,3 +47,10 @@ Remote failures now preserve nested Git details instead of only the outer
 `MultipleGitError` label. The diagnostic output includes the underlying code,
 caller, and exact filesystem path when available, which made the mobile
 `FILE_NOTCREATED` failure actionable.
+
+## 2026-11-28 Operation summaries
+
+Bulk stage and unstage now write one result with the affected-file count rather
+than one Activity entry per file. Remote-operation message callbacks remain in
+the result dialog without copying every message into Activity. Phase and
+operation result entries are still recorded; clear/export remain unimplemented.

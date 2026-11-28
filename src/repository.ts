@@ -1,3 +1,4 @@
+import { cachedCommitHistory, cacheCommitHistory, cachedCommitDetails, cacheCommitDetails } from "./CommitHistoryCache";
 import { DataAdapter, Stat } from "obsidian";
 import { Buffer } from "buffer";
 import * as git from "isomorphic-git";
@@ -178,9 +179,9 @@ export async function readChanges(
 	repositoryPath: string,
 	filepaths?: string[],
 	onMetrics?: (metrics: RepositoryScanMetrics) => void,
-	options?: { forceVerify?: boolean },
+	options?: { forceVerify?: boolean; loadedStats?: ReadonlyMap<string, Stat> },
 ): Promise<ChangedFile[]> {
-	const matrix = await readStatusMatrix(adapter, repositoryPath, filepaths, onMetrics, options?.forceVerify);
+	const matrix = await readStatusMatrix(adapter, repositoryPath, filepaths, onMetrics, options?.forceVerify, options?.loadedStats);
 	return matrix
 		.filter(([, head, workdir, stage]) => head !== workdir || head !== stage)
 		.map(([path, head, workdir, stage]) => ({
@@ -231,10 +232,11 @@ async function readStatusMatrix(
 	filepaths?: string[],
 	onMetrics?: (metrics: RepositoryScanMetrics) => void,
 	forceVerify = false,
+	loadedStats?: ReadonlyMap<string, Stat>,
 ): Promise<StatusMatrixRow[]> {
 	const dir = normalizedRepositoryPath(repositoryPath);
 	const paths = filepaths ? filepaths.map(normalizeRepositoryRoot) : ["."];
-	const fs = new ObsidianGitFs(adapter, dir, { filepaths: paths });
+	const fs = new ObsidianGitFs(adapter, dir, { filepaths: paths, loadedStats: forceVerify ? undefined : loadedStats });
 	try {
 		if (paths.length === 0) return [];
 		return await readCachedStatusMatrix(adapter, dir, fs, paths, forceVerify);
@@ -254,8 +256,27 @@ async function readCachedStatusMatrix(adapter: DataAdapter, dir: string, fs: Obs
 	catch (error) { if (!isMissingPathError(error)) throw error; config = ""; }
 	// Git configuration controls content normalization (notably core.autocrlf).
 	hashes.setSignature((await git.hashBlob({ object: config })).oid);
+	// The walker calls readdir before its map callback. Prune ignored folders
+	// there, but retain any folder containing HEAD or index entries.
+	const cache = {};
+	const tracked = new Set(await git.listFiles({ fs, dir, cache }));
+	try { for (const path of await git.listFiles({ fs, dir, ref: "HEAD", cache })) tracked.add(path); }
+	catch (error) {
+		if (!error || typeof error !== "object" || !("code" in error) ||
+			["NotFoundError", "NoCommitError"].indexOf(String(error.code)) === -1) throw error;
+	}
+	const trackedDirectories = new Set<string>(["."]);
+	for (const path of tracked) {
+		const parts = path.split("/");
+		for (let i = 1; i < parts.length; i++) trackedDirectories.add(parts.slice(0, i).join("/"));
+	}
+	fs.skipIgnoredEntry = async (path, directory) => {
+		const relative = dir === "." ? path : path === dir ? "." : path.slice(dir.length + 1);
+		return !(directory ? trackedDirectories.has(relative) : tracked.has(relative)) &&
+			await git.isIgnored({ fs, dir, filepath: directory ? `${relative}/` : relative });
+	};
 	const rows = await git.walk({
-		fs, dir, trees: [git.TREE({ ref: "HEAD" }), git.WORKDIR({ refresh: false }), git.STAGE()],
+		fs, dir, cache, trees: [git.TREE({ ref: "HEAD" }), git.WORKDIR({ refresh: false }), git.STAGE()],
 		map: async (path, [head, workdir, stage]) => {
 			if (!paths.some((base) => base === "." || path === "." || base === path || base.startsWith(`${path}/`) || path.startsWith(`${base}/`))) return null;
 			if (!head && !stage && workdir && await git.isIgnored({ fs, dir, filepath: path })) return null;
@@ -523,6 +544,8 @@ export async function readCommitChanges(
 	commitOid: string,
 ): Promise<CommitFileChange[]> {
 	const resolvedOid = await resolveCommitOid(adapter, repositoryPath, commitOid);
+	const cachedDetails = cachedCommitDetails(adapter, repositoryPath, resolvedOid);
+	if (cachedDetails) return cachedDetails;
 	let result: Awaited<ReturnType<typeof git.log>>;
 	try {
 		result = await git.log({
@@ -537,7 +560,9 @@ export async function readCommitChanges(
 		throw error;
 	}
 
-	return mapCommitChanges(result[0]?.commit.changes);
+	const files = mapCommitChanges(result[0]?.commit.changes);
+	cacheCommitDetails(adapter, repositoryPath, resolvedOid, files);
+	return files;
 }
 
 export async function readRemoteCommits(
@@ -562,7 +587,50 @@ export async function readRemoteCommits(
 	};
 }
 
+const commitHistoryCaches = new WeakMap<DataAdapter, Map<string, Promise<CommitHistory>>>();
+
+function cloneCommitHistory(history: CommitHistory): CommitHistory {
+    return { hasMore: history.hasMore, commits: history.commits.map(commit => ({
+        ...commit, author: { ...commit.author }, committer: { ...commit.committer }, changes: [], changesLoaded: false,
+    })) };
+}
+
 async function readCommitsAtRef(
+	adapter: DataAdapter,
+	repositoryPath: string,
+	ref: string,
+	depth: number,
+): Promise<CommitHistory> {
+    const dir = normalizedRepositoryPath(repositoryPath);
+    const fs = new ObsidianGitFs(adapter, dir);
+    let oid: string;
+    try { oid = await git.resolveRef({ fs, dir, ref }); }
+    catch (error) {
+        if (error && typeof error === "object" && "code" in error && (error.code === "NotFoundError" || error.code === "NoCommitError")) return { commits: [], hasMore: false };
+        throw error;
+    }
+    // Commits are immutable; refs are resolved on every request. Shallow clone
+    // boundaries can change without HEAD moving, so include them in the key.
+    const shallowPath = pathInRepository(dir, ".git/shallow");
+    const shallow = await adapter.exists(shallowPath) ? await adapter.read(shallowPath) : "";
+    const key = JSON.stringify([dir, oid, depth, shallow]);
+    let cache = commitHistoryCaches.get(adapter);
+    if (!cache) { cache = new Map(); commitHistoryCaches.set(adapter, cache); }
+    const saved = cachedCommitHistory(adapter, key);
+    if (saved) {
+        cacheCommitHistory(adapter, key, dir, ref, depth, saved);
+        return cloneCommitHistory(saved);
+    }
+    const cached = cache.get(key);
+    if (cached) { const history = await cached; cacheCommitHistory(adapter, key, dir, ref, depth, history); return cloneCommitHistory(history); }
+    const pending = readUncachedCommitHistory(adapter, dir, oid, depth);
+    cache.set(key, pending);
+    while (cache.size > 12) cache.delete(cache.keys().next().value!);
+    try { const history = await pending; cacheCommitHistory(adapter, key, dir, ref, depth, history); return cloneCommitHistory(history); }
+    catch (error) { if (cache.get(key) === pending) cache.delete(key); throw error; }
+}
+
+async function readUncachedCommitHistory(
 	adapter: DataAdapter,
 	repositoryPath: string,
 	ref: string,
@@ -658,9 +726,27 @@ function statusLabel(head: number, workdir: number, stage: number): string {
 }
 
 export class ObsidianGitFs {
+	skipIgnoredEntry?: (path: string, directory: boolean) => Promise<boolean>;
 	// Obsidian's mobile vault index can briefly retain a path after the backing
 	// file has been moved or deleted. Validate listed entries once and reuse the
 	// result for isomorphic-git's immediately following lstat call.
+	// Keep a status walk from flooding the mobile filesystem bridge. History
+	// uses a separate, unrestricted reader so its small reads can run promptly.
+	private activeScanReads = 0;
+	private readonly waitingScanReads: Array<() => void> = [];
+
+	private async scanRead<T>(operation: () => Promise<T>): Promise<T> {
+		if (!this.statusScan) return operation();
+		if (this.activeScanReads >= 32) await new Promise<void>(resolve => this.waitingScanReads.push(resolve));
+		else this.activeScanReads++;
+		try { return await operation(); }
+		finally {
+			const next = this.waitingScanReads.shift();
+			if (next) next();
+			else this.activeScanReads--;
+		}
+	}
+
 	private readonly validatedStats = new Map<string, Stat>();
 	private readonly nestedGitDirectoryCache = new Map<string, boolean>();
 	private readonly knownFilePaths = new Set<string>();
@@ -724,9 +810,10 @@ export class ObsidianGitFs {
 			try {
 				const directory = this.normalized(path);
 				await this.assertRepositoryBoundary(directory);
-				if (this.statusScan && !this.isStatusPathRelevant(directory)) return [];
+				if (this.statusScan && !this.isGitMetadata(directory) && !this.isStatusPathRelevant(directory)) return [];
+				if (this.statusScan && !this.isGitMetadata(directory) && await this.skipIgnoredEntry?.(directory, true)) return [];
 				this.scanMetrics.directoryLists += 1;
-				const listed = await this.adapter.list(directory);
+				const listed = await this.scanRead(() => this.adapter.list(directory));
 				const stripDirectoryPrefix = (entry: string): string => {
 					const normalizedEntry = entry.replace(/^\.\//, "");
 					if (directory !== "." && normalizedEntry.startsWith(`${directory}/`)) {
@@ -735,11 +822,14 @@ export class ObsidianGitFs {
 					return normalizedEntry;
 				};
 				const entries = [...listed.files, ...listed.folders];
+				const folders = new Set(listed.folders);
 				const existingEntries = await Promise.all(
 					entries.map(async (entry) => {
 						const relativePath = stripDirectoryPrefix(entry);
 						const candidatePath = directory === "." ? relativePath : `${directory}/${relativePath}`;
-						if (this.statusScan && !this.isStatusPathRelevant(candidatePath)) return null;
+						if (this.statusScan && !this.isGitMetadata(directory) && !this.isStatusPathRelevant(candidatePath)) return null;
+						if (this.statusScan && !this.isGitMetadata(directory) &&
+							await this.skipIgnoredEntry?.(candidatePath, folders.has(entry))) return null;
 						try {
 							const stat = await this.readStat(candidatePath, candidatePath);
 							if (!stat) return null;
@@ -801,7 +891,7 @@ export class ObsidianGitFs {
 	constructor(
 		private readonly adapter: DataAdapter,
 		private readonly repositoryRoot = ".",
-		private readonly statusScan?: { filepaths: readonly string[] },
+		private readonly statusScan?: { filepaths: readonly string[]; loadedStats?: ReadonlyMap<string, Stat> },
 	) {
 		this.repositoryRoot = normalizeRepositoryRoot(repositoryRoot);
 	}
@@ -839,6 +929,8 @@ export class ObsidianGitFs {
 
 	private async readStat(path: string, originalPath: string): Promise<Stat | null> {
 		if (!this.statusScan) return this.readAdapterStat(path, originalPath);
+		const loaded = !this.isGitMetadata(path) && this.statusScan.loadedStats?.get(path);
+		if (loaded) return { ...loaded };
 		let pending = this.scanStats.get(path);
 		if (!pending) { pending = this.readAdapterStat(path, originalPath); this.scanStats.set(path, pending); }
 		return pending;
@@ -856,7 +948,7 @@ export class ObsidianGitFs {
 		try {
 			await this.assertRepositoryBoundary(path);
 			const data = encoding === "utf8" || encoding === "utf-8"
-				? await this.adapter.read(path) : new Uint8Array(await this.adapter.readBinary(path));
+				? await this.scanRead(() => this.adapter.read(path)) : new Uint8Array(await this.scanRead(() => this.adapter.readBinary(path)));
 			if (!this.isGitMetadata(path)) {
 				if (encoding !== "utf8" && encoding !== "utf-8") this.contentReads.add(path);
 				this.scanMetrics.worktreeFileReads++;
@@ -870,7 +962,7 @@ export class ObsidianGitFs {
 		try {
 			this.scanMetrics.statCalls += 1;
 			if (path === pathInRepository(this.repositoryRoot, ".git/index")) this.scanMetrics.indexStatCalls += 1;
-			return await this.adapter.stat(path);
+			return await this.scanRead(() => this.adapter.stat(path));
 		} catch (error) {
 			throw this.fileSystemError(originalPath, error);
 		}
@@ -926,7 +1018,7 @@ export class ObsidianGitFs {
 		const cached = this.nestedGitDirectoryCache.get(normalizedPath);
 		if (cached !== undefined) return cached;
 		this.scanMetrics.nestedRepositoryChecks += 1;
-		const hasMetadata = await this.adapter.exists(`${normalizedPath}/.git`);
+		const hasMetadata = await this.scanRead(() => this.adapter.exists(`${normalizedPath}/.git`));
 		this.nestedGitDirectoryCache.set(normalizedPath, hasMetadata);
 		return hasMetadata;
 	}

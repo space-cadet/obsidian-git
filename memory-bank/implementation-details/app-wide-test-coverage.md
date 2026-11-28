@@ -9,7 +9,7 @@ separate from builds and automated tests.
 
 ## Current Baseline
 
-- The Node suite contains 25 tests across Changes selection/snapshot state,
+- The Node suite contains 59 tests as of 2026-11-28, across Changes state,
   schema-v2 registry migration/normalization, mutation coordination, and local
   repository behavior through a simulated `DataAdapter`.
 - Local Git cases cover two independent subfolder repositories, explicit
@@ -18,8 +18,8 @@ separate from builds and automated tests.
 - `pnpm test` runs the suite and then `pnpm run build`.
 - `.github/workflows/build.yml` is configured to run `pnpm test` before artifact
   checks; release steps depend on the successful build job.
-- Local evidence: `pnpm test` passed all 25 tests and the production build on
-  2026-10-31. This is not CI, installed-host, or remote-network evidence.
+- Local evidence: `pnpm test` passed all 59 tests and the production build on
+  2026-11-28. This is not CI, installed-host, or remote-network evidence.
 - Automated tests do not yet cover Obsidian UI rendering, remote HTTP workflows,
   plugin lifecycle/reload persistence, or updater installation. A desktop
   Obsidian 1.14.5 install/reload smoke check confirmed the current build loads
@@ -138,3 +138,12 @@ the installed-host acceptance set:
   `remote-sync-authentication.md`, `settings-panel.md`, `activity-logging.md`,
   `commits-history.md`, `progress-errors-dialogs.md`, `updater-release.md`, and
   `integration-provider.md`: feature behaviors to cover.
+
+## 2026-11-28 coverage update
+
+The local suite reached 59 passing tests and the production build passed. Added
+focused tests for bounded persistent commit-history cache data, staged and
+unstaged/range diffs, packed-object status reads, and view-refresh concurrency
+including stale generations and temporary view detachment. This adds source
+coverage; remote-network, full Obsidian workflows, and full Android/iOS feature
+acceptance remain separate.
