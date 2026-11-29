@@ -1,6 +1,6 @@
 # T10: Platform Integration and Verification
 
-*Last Updated: 2026-10-31 15:26:08 IST*
+*Last Updated: 2026-11-29 14:32:06 IST*
 
 ## Purpose
 
@@ -85,3 +85,9 @@ error; the direct install worked around it and did not verify updater behavior.
 - Pushed `main.js`, `styles.css`, and `manifest.json` via `adb` to `/storage/emulated/0/Notes/typora-notes/.obsidian/plugins/obsidian-git-sync/` on OnePlus Nord 4 (`CPH2661`) and restarted `md.obsidian`.
 - Verified `FastStatusScanner` + `ChangesSnapshotCache` live in `activity.log`: cold startup scan dropped from `11,486 ms` (`205` directory lists, `229` boundary checks) to `2,407 ms` (`1` directory list, `4` boundary checks) with immediate saved preview rendering.
 - All 73 automated tests and the production build passed. Visual confirmation of the final collapsible commit composer and compact button sizing push remains pending; iOS and full multi-repository workflow acceptance remain open.
+
+## 2026-11-29 corrected refresh subsystem verification
+
+Installed and restarted on OnePlus Nord 4 CPH2661, typora-notes, using ADB; verified installed main.js SHA-256. Final startup refresh 3.365 s; final consecutive manual calls about 3.3 s each (earlier 4.8 s); targeted refresh 0.66 s. All returned 10 changed files, idle/current state, no Changes error or lingering checking banner. Larger repositories, full multi-repository device workflows and iOS remain unverified.
+
+Plugin files were copied to `/storage/emulated/0/Notes/typora-notes/.obsidian/plugins/obsidian-git-sync/`. Final installed main.js SHA-256: `0807345a476f129a76e24be0e2863cf0a776dc2fb76c02755ebe4ad95bb00abf`, matching the host build. Temporary CDP forwarding was removed. Build backups are under `/tmp/obsidian-git-device-backup-20261129/`; these are temporary, not durable release artifacts.

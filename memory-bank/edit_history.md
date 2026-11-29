@@ -1,10 +1,37 @@
 # Edit History
 
-*Last Updated: 2026-11-29 11:41:31 IST*
+*Last Updated: 2026-11-29 14:32:06 IST*
 
 ---
 
 ## 2026-11-29
+
+#### 14:32:06 IST - T4/T3/T14/T15/T10: Fix scanner correctness, retain Android metadata and rewrite Changes refresh
+- Modified `src/FastStatusScanner.ts` - Unify discovery, fix ignore semantics, retain caches and tighten index fallback
+- Modified `src/GitSyncView.ts` - Subscribe to repository-owned Changes and coalesce redraws
+- Modified `src/main.ts` - Own repository stores and route events and integration updates
+- Created `src/DirectoryMetadata.ts` - Retain fresh native directory metadata with public fallback
+- Created `src/RepositoryChangesStore.ts` - Own refresh scheduling, previews, state and mutation reconciliation
+- Created `tests/directory-metadata.test.cjs` - Verify metadata freshness and compatibility fallback
+- Created `tests/repository-changes-store.test.cjs` - Verify races, background policy, isolation and partial-stage commits
+- Modified `tests/fast-status-scanner.test.cjs` - Compare ignore discovery against native Git and test index fallback
+- Modified `tests/view-refresh-concurrency.test.cjs` - Exercise store integration, repository switches and redraw batching
+- Modified `package.json` - Declare ignore dependency
+- Modified `pnpm-lock.yaml` - Lock ignore dependency
+- Modified `memory-bank/tasks/T3.md` - 2026-11-29 refresh rewrite closeout
+- Modified `memory-bank/tasks/T4.md` - 2026-11-29 refresh rewrite closeout
+- Modified `memory-bank/tasks/T14.md` - 2026-11-29 refresh rewrite closeout
+- Modified `memory-bank/tasks/T15.md` - 2026-11-29 refresh rewrite closeout
+- Modified `memory-bank/tasks/T10.md` - 2026-11-29 refresh rewrite closeout
+- Modified `memory-bank/implementation-details/latency-benchmarking.md` - 2026-11-29 corrected scanner and native metadata
+- Modified `memory-bank/implementation-details/code-quality-modularity.md` - 2026-11-29 Changes ownership rewrite
+- Modified `memory-bank/implementation-details/app-wide-test-coverage.md` - 2026-11-29 verified baseline
+- Modified `memory-bank/implementation-details/platform-verification.md` - 2026-11-29 corrected refresh subsystem verification
+- Modified `memory-bank/sessions/2026-11-29-morning.md` - 2026-11-29 14:32 IST — Scanner correctness and refresh rewrite
+- Modified `memory-bank/session_cache.md` - 2026-11-29 14:32 IST — Scanner correctness and refresh rewrite
+- Modified `memory-bank/activeContext.md` - Record completed refresh rewrite and measured acceptance
+- Modified `memory-bank/changelog.md` - 2026-11-29 14:32 IST — Scanner correctness and refresh rewrite
+- Modified `memory-bank/edit_history.md` - Refresh generated view from canonical edit chunk
 
 #### 11:41:31 IST - T1, T3, T4, T5, T6, T8, T10, T14, T15: Mobile UI refinement, page-specific menus, Changes preview cache, and fast status scanner
 - Created `src/ChangesSnapshotCache.ts` - Persist bounded Changes preview snapshots and HEAD-vs-index deltas in localStorage.

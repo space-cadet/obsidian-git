@@ -1,6 +1,6 @@
 # Latency Investigation and Tuning
 
-*Last Updated: 2026-09-30 12:54:30 IST*
+*Last Updated: 2026-11-29 14:32:06 IST*
 
 *Last Updated: 2026-09-07 05:21:33 IST*
 
@@ -238,3 +238,13 @@ The next performance step is a repository-scoped state and reconciliation compon
 - Added `src/FastStatusScanner.ts` with cached immutable `HEAD` trees, direct `.git/index` v2/v3 binary parsing, compiled `.gitignore` ancestor/`dir/*` pruning, parallel 32-way traversal, and `loadedStats` shortcut with root/tracked dotfile checks while preserving `VerifiedHashCache` safeguards.
 - Synthetic 2,000-note benchmark dropped from `596 ms` to `25.8 ms`–`39.5 ms`.
 - Android (`CPH2661`, `typora-notes` vault) cold startup scan dropped from `11,486 ms` (`205` directory lists, `229` boundary checks) to `2,407 ms` (`1` directory list, `4` boundary checks).
+
+## 2026-11-29 corrected scanner and native metadata
+
+The earlier 2.4-second scanner omitted hidden-file discovery and mishandled ignore rules; it is not a correctness-equivalent benchmark. The corrected scanner uses one filesystem inventory and directory-scoped ignore matchers. Explicit refresh uses fresh metadata; verification also bypasses hash shortcuts.
+
+A user-reported slow refresh was confirmed at 15.584 seconds, with 2,831 stat calls despite 2,494 verified hash hits. DirectoryMetadata now retains fresh size/mtime/ctime from Capacitor readdir through the adapter queue, rather than discarding them and issuing individual stats. Runtime checks and public-API fallback handle incompatible adapters. Nested repository detection uses the listing itself.
+
+The metadata optimization produced 2.818/3.088-second manual refreshes with three/two separate stats. After the store rewrite, startup took 3.365 seconds; final consecutive manual calls took 3.290/3.255 seconds including view completion (Activity totals 3.251/3.197 seconds). An earlier final-build run took 4.806 seconds. Targeted refresh took 0.656 seconds including view completion. Full scans retained 205 directory listings and found the same 10 changed files. These are single-vault device observations, not controlled scaling results.
+
+RepositoryChangesStore owns full/path/verification requests, previews, event reconciliation and background timing. Tests cover stale results/errors, overlapping scopes, subtree invalidation and partial-stage commits. Larger-repository and closed-app/external-edit device acceptance remain follow-ups.

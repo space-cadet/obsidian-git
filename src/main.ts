@@ -1,6 +1,7 @@
+import { RepositoryChangesStore } from "./RepositoryChangesStore";
 import { configureCommitHistoryCache } from "./CommitHistoryCache";
 import { configureChangesSnapshotCache } from "./ChangesSnapshotCache";
-import { Notice, Plugin } from "obsidian";
+import { Notice, Plugin, TFile, TFolder, type Stat } from "obsidian";
 import { GIT_BRANCH, GIT_COMMIT_HASH } from "./build-info";
 import { createIntegrationProvider } from "./integrationProvider";
 import { GitSyncSettingTab } from "./GitSyncSettingTab";
@@ -61,6 +62,30 @@ export default class GitSyncPlugin extends Plugin {
 	private settingsRefreshQueued = false;
 	private remoteHistoryRefreshQueued = false;
 
+	private readonly changesStores = new Map<string, RepositoryChangesStore>();
+
+	getChangesStore(root: string): RepositoryChangesStore {
+		const key = normalizeRepositoryRoot(root);
+		let store = this.changesStores.get(key);
+		if (!store) {
+			store = new RepositoryChangesStore({
+				adapter: this.app.vault.adapter, root: key,
+				backgroundDelay: () => this.settings.backgroundRefreshDelaySeconds,
+				record: message => this.recordActivity(message, "METRIC"),
+				loadedStats: () => {
+					const stats = new Map<string, Stat>();
+					for (const file of this.app.vault.getAllLoadedFiles()) {
+						if (file instanceof TFile) stats.set(file.path, { type: "file", ...file.stat });
+						else if (file instanceof TFolder) stats.set(file.path || ".", { type: "folder", size: 0, ctime: 0, mtime: 0 });
+					}
+					return stats;
+				},
+			});
+			this.changesStores.set(key, store);
+		}
+		return store;
+	}
+
 	async onload(): Promise<void> {
 		await this.loadSettings();
         const historyCacheKey = `${this.manifest.id}:commit-history-v1`;
@@ -79,6 +104,7 @@ export default class GitSyncPlugin extends Plugin {
 		configureStatusCache(this.app.vault.adapter, savedHashes, (value) => this.app.saveLocalStorage(cacheKey, value));
 		const invalidateHashes = (path: string): void => {
 			invalidateStatusHashCache(this.app.vault.adapter, path);
+			for (const store of this.changesStores.values()) store.noteVaultPath(path);
 			if (this.statusCacheSaveTimer !== null) window.clearTimeout(this.statusCacheSaveTimer);
 			this.statusCacheSaveTimer = window.setTimeout(() => {
 				this.statusCacheSaveTimer = null;
@@ -131,6 +157,8 @@ export default class GitSyncPlugin extends Plugin {
 	}
 
 	onunload(): void {
+		for (const store of this.changesStores.values()) store.dispose();
+		this.changesStores.clear();
 		if (this.statusCacheSaveTimer !== null) window.clearTimeout(this.statusCacheSaveTimer);
 		flushStatusCache(this.app.vault.adapter);
 		if (this.settingsSaveTimer !== null) {
@@ -623,27 +651,19 @@ export default class GitSyncPlugin extends Plugin {
 		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_GIT_SYNC)) {
 			const view = leaf.view;
 			if (view instanceof GitSyncView) {
-				void view.refreshRepositoryState(reason, refreshChanges);
+				void view.refreshRepositoryState(reason, refreshChanges ? "changes" : "metadata");
 			}
 		}
 	}
 
 	refreshBackgroundRefreshSetting(): void {
-		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_GIT_SYNC)) {
-			const view = leaf.view;
-			if (view instanceof GitSyncView) view.backgroundRefreshSettingChanged();
-		}
+		for (const store of this.changesStores.values()) store.backgroundSettingsChanged();
 	}
 
 	refreshIntegrationStage(paths: string[], repositoryPath?: string): Promise<void> {
-		this.integrationStageQueue = this.integrationStageQueue
-			.catch(() => undefined)
-			.then(async () => {
-				const views = this.app.workspace.getLeavesOfType(VIEW_TYPE_GIT_SYNC)
-					.map((leaf) => leaf.view)
-					.filter((view): view is GitSyncView => view instanceof GitSyncView);
-					await Promise.all(views.map((view) => view.refreshIntegrationStage(paths, repositoryPath)));
-			});
+		const root = repositoryPath ?? this.settings.repositoryPath;
+		this.integrationStageQueue = this.integrationStageQueue.catch(() => undefined)
+			.then(() => this.getChangesStore(root).reconcileStaging(paths));
 		return this.integrationStageQueue;
 	}
 
@@ -654,13 +674,9 @@ export default class GitSyncPlugin extends Plugin {
 		}
 	}
 
-	markChangesRefreshRequiredViews(reason: string): void {
-		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_GIT_SYNC)) {
-			const view = leaf.view;
-			if (view instanceof GitSyncView) view.markChangesRefreshRequired(reason);
-		}
-	}
-}
+	markChangesRefreshRequiredViews(_reason: string): void {
+		this.getChangesStore(this.settings.repositoryPath).requireRefresh();
+	}}
 
 
 function formatFileTimestamp(date: Date): string {

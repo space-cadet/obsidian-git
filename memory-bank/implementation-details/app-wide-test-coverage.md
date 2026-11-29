@@ -1,6 +1,6 @@
 # T15: App-Wide Test Coverage
 
-*Last Updated: 2026-10-31 15:26:08 IST*
+*Last Updated: 2026-11-29 14:32:06 IST*
 
 This document defines a focused testing plan for the main Obsidian Git Sync
 workflows. It follows the project guidance to test feature behavior through
@@ -147,3 +147,7 @@ unstaged/range diffs, packed-object status reads, and view-refresh concurrency
 including stale generations and temporary view detachment. This adds source
 coverage; remote-network, full Obsidian workflows, and full Android/iOS feature
 acceptance remain separate.
+
+## 2026-11-29 verified baseline
+
+106 tests, TypeScript checking, production build and git diff --check pass. Added native-Git comparisons for ignore/discovery behavior, directory metadata compatibility/freshness checks, store concurrency and event scheduling tests, stale error suppression, repository switching, notification batching and real-Git partial-stage commit reconciliation. Device timing is recorded separately in platform-verification.md; full remote, lifecycle and cross-platform acceptance remains open.

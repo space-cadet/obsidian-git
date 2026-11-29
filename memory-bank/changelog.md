@@ -118,3 +118,13 @@
 - Started the clean component-based rebuild of Obsidian Git.
 - Added the UI shell and Settings panel as the first implementation tasks.
 - Archived the previous implementation records outside the fresh Memory Bank.
+
+## 2026-11-29 14:32 IST — Scanner correctness and refresh rewrite
+
+- User authorized scanner fixes, ADB installation, the refresh subsystem rewrite, and this Memory Bank closeout.
+- Fixed all four reproduced ignore/discovery bugs. Added DirectoryMetadata to retain fresh native metadata with public fallback, reducing separate Android stat calls from 2,831 to two or three.
+- Added RepositoryChangesStore; main.ts owns stores and events, and GitSyncView subscribes. Full/path/verification operations, request merging, stale-result rejection, background timing, metadata invalidation and partial-stage commit reconciliation now have focused tests.
+- Final validation: 106 tests, TypeScript checking, production build and git diff --check pass.
+- Final Android build installed and checksum verified. Startup 3.365 s; final warmed manual calls approximately 3.3 s each, with an earlier 4.8 s run; single-file refresh 0.66 s. Ten changed files, no error or lingering checking banner.
+- Larger-repository scaling, closed-app/external-edit device scenarios, full multi-repository acceptance and iOS remain open. Commit-history extraction remains separate.
+- Source and records remain uncommitted; no push or version bump. Preserve `.codex-attachments/` outside commit scope.

@@ -1,6 +1,6 @@
 # Code Quality, Review, and Modularity
 
-*Last Updated: 2026-10-31 15:06:54 IST*
+*Last Updated: 2026-11-29 14:32:06 IST*
 
 This document tracks the ongoing T14 code-quality task and the behavior-preserving
 module extraction started on `codex/main-ts-modularity`. It records current
@@ -317,3 +317,9 @@ sequenceDiagram
 ## 2026-11-28 Changes scan ownership
 
 Android measurements now justify the previously deferred Changes/refresh extraction. Plan a focused repository-scoped state and scanning owner for startup reconciliation, path updates, and explicit full-scan fallback. The view should present the retained snapshot and checking state while the scan owner handles reads and reconciliation. Preserve nested repository boundaries and generation checks; test repository switches, stale async results, and uncertain state before replacing the current path.
+
+## 2026-11-29 Changes ownership rewrite
+
+RepositoryChangesStore owns state and serialized reconciliation for one repository, with open(), refreshAll(), refreshPaths(), verifyContents() and refreshMetadata(). Its explicit freshness and phase state replaces view-owned flags. main.ts owns the repository store registry and routes vault events after layout readiness. GitSyncView subscribes and forwards actions; it retains history loading and presentation. Closing a view unsubscribes without discarding repository work; plugin unload disposes stores. Events during scans invalidate outdated results and trigger reconciliation before completion. Metadata observing a changed HEAD invalidates old Changes. Consecutive notifications coalesce into one view update.
+
+FastStatusScanner remains responsible for HEAD/index/worktree comparisons, DirectoryMetadata for native metadata with public fallback, and existing caches for saved previews and verified hashes. History extraction remains separate future work. 106 tests and production build pass; Android checks are recorded in platform-verification.md.

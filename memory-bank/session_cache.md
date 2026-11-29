@@ -1,7 +1,7 @@
 # Session Cache
 
 *Created: 2026-09-05 23:35:25 IST*
-*Last Updated: 2026-11-28 18:52:10 IST*
+*Last Updated: 2026-11-29 14:32:06 IST*
 
 **Started**: 2026-11-28 (IST; start time not recorded)
 **Focus Task**: T3/T4/T10/T14/T15 Changes scan performance and mobile Git Sync follow-up
@@ -419,3 +419,15 @@ desktop/mobile workflow acceptance remain open.
 - T9: GitHub's public API rate limit blocked the updater check; direct install
   bypassed it. DeepSeek's intermittent TypeError also remains unexplained after
   scoped Chat Lab Git calls succeeded.
+
+## 2026-11-29 14:32 IST — Scanner correctness and refresh rewrite
+
+- User authorized scanner fixes, ADB installation, the refresh subsystem rewrite, and this Memory Bank closeout.
+- Fixed all four reproduced ignore/discovery bugs. Added DirectoryMetadata to retain fresh native metadata with public fallback, reducing separate Android stat calls from 2,831 to two or three.
+- Added RepositoryChangesStore; main.ts owns stores and events, and GitSyncView subscribes. Full/path/verification operations, request merging, stale-result rejection, background timing, metadata invalidation and partial-stage commit reconciliation now have focused tests.
+- Final validation: 106 tests, TypeScript checking, production build and git diff --check pass.
+- Final Android build installed and checksum verified. Startup 3.365 s; final warmed manual calls approximately 3.3 s each, with an earlier 4.8 s run; single-file refresh 0.66 s. Ten changed files, no error or lingering checking banner.
+- Larger-repository scaling, closed-app/external-edit device scenarios, full multi-repository acceptance and iOS remain open. Commit-history extraction remains separate.
+- Source and records remain uncommitted; no push or version bump. Preserve `.codex-attachments/` outside commit scope.
+
+Current session: [2026-11-29 morning](sessions/2026-11-29-morning.md). Current focus: T4/T3/T14/T15/T10. The earlier plan to build repository-scoped Changes state is implemented; next work is broader acceptance and scaling.

@@ -1,7 +1,9 @@
 import type { DataAdapter, Stat } from "obsidian";
 import * as git from "isomorphic-git";
+import ignore, { type Ignore } from "ignore";
 import { cachedHeadBlobMapFromDelta, cacheHeadBlobDelta } from "./ChangesSnapshotCache";
 import { getStatusHashCache } from "./RepositoryStatusCache";
+import { readDirectoryMetadata } from "./DirectoryMetadata";
 import { normalizeRepositoryFilePath, normalizeRepositoryRoot } from "./repositoryPaths";
 
 export type FastStatusMatrixRow = [string, 0 | 1, 0 | 1 | 2, 0 | 1 | 2 | 3];
@@ -69,9 +71,9 @@ function createLimiter(concurrency: number) {
 	};
 }
 
-/** Parse Git index v2/v3 binary directly into a path map. Returns null for unsupported versions. */
+/** Parse ordinary Git index v2/v3 entries; unsupported features return null. */
 export function parseGitIndexBinary(bytes: Uint8Array): Map<string, IndexEntry> | null {
-	if (bytes.byteLength < 12) return null;
+	if (bytes.byteLength < 32) return null;
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	if (view.getUint32(0) !== 0x44495243) return null; // "DIRC"
 	const version = view.getUint32(4);
@@ -79,26 +81,42 @@ export function parseGitIndexBinary(bytes: Uint8Array): Map<string, IndexEntry> 
 	const count = view.getUint32(8);
 	const decoder = new TextDecoder();
 	const entries = new Map<string, IndexEntry>();
+	const entriesEnd = bytes.byteLength - 20;
 	let offset = 12;
 
 	for (let i = 0; i < count; i++) {
-		if (offset + 62 > bytes.byteLength) return null;
+		if (offset + 62 > entriesEnd) return null;
 		const entryStart = offset;
 		const ctimeSeconds = view.getUint32(offset);
 		const mtimeSeconds = view.getUint32(offset + 8);
+		const mode = view.getUint32(offset + 24);
 		const size = view.getUint32(offset + 36);
 		const oid = toHex(bytes, offset + 40, 20);
 		const flags = view.getUint16(offset + 60);
 		const stage = (flags >> 12) & 3;
-		const extended = version === 3 && (flags & 0x4000) !== 0;
-		const nameStart = offset + (extended ? 64 : 62);
+		// Unmerged entries, links, gitlinks and extended flags need semantics
+		// beyond this blob map. Let the existing library scanner handle them.
+		if (stage !== 0 || mode !== 0o100644 || (flags & 0xc000) !== 0) return null;
+		const nameStart = offset + 62;
 		let nameEnd = nameStart;
-		while (nameEnd < bytes.byteLength && bytes[nameEnd] !== 0) nameEnd++;
-		if (nameEnd >= bytes.byteLength) return null;
+		while (nameEnd < entriesEnd && bytes[nameEnd] !== 0) nameEnd++;
+		if (nameEnd >= entriesEnd) return null;
 		const path = decoder.decode(bytes.subarray(nameStart, nameEnd));
+		try {
+			if (normalizeRepositoryFilePath(path) !== path || entries.has(path)) return null;
+		} catch { return null; }
 		entries.set(path, { oid, size, mtimeSeconds, ctimeSeconds, stage });
 		const rawLen = (nameEnd - entryStart) + 1;
 		offset = entryStart + Math.ceil(rawLen / 8) * 8;
+		if (offset > entriesEnd) return null;
+	}
+	// Unknown optional extensions start with uppercase; required extensions
+	// (such as split-index "link") must be interpreted by the fallback reader.
+	while (offset < entriesEnd) {
+		if (offset + 8 > entriesEnd || bytes[offset] < 65 || bytes[offset] > 90) return null;
+		const length = view.getUint32(offset + 4);
+		offset += 8 + length;
+		if (offset > entriesEnd) return null;
 	}
 	return entries;
 }
@@ -107,76 +125,37 @@ function extractIndexChecksum(bytes: Uint8Array): string {
 	return bytes.byteLength >= 32 ? toHex(bytes, bytes.byteLength - 20, 20) : "";
 }
 
-interface IgnoreRule {
-	negated: boolean;
-	dirOnly: boolean;
-	anchored: boolean;
-	regex: RegExp;
+/** A matcher is always evaluated relative to the directory containing its rules. */
+interface IgnoreContext {
+	base: string;
+	matcher: Ignore;
 }
 
-function compileGlob(pattern: string): RegExp {
-	let out = "";
-	for (let i = 0; i < pattern.length; i++) {
-		const ch = pattern[i];
-		if (ch === "*") {
-			if (pattern[i + 1] === "*") {
-				if (pattern[i + 2] === "/") { out += "(?:.*/)?"; i += 2; }
-				else { out += ".*"; i += 1; }
-			} else out += "[^/]*";
-		} else if (ch === "?") out += "[^/]";
-		else if ("\\^$.|+()[]{}".includes(ch)) out += `\\${ch}`;
-		else out += ch;
-	}
-	return new RegExp(`^${out}$`);
+export function compileIgnoreRules(content: string): Ignore {
+	return ignore({ ignorecase: false }).add(content);
 }
 
-export function compileIgnoreRules(content: string): IgnoreRule[] {
-	const rules: IgnoreRule[] = [];
-	for (const rawLine of content.split(/\r?\n/)) {
-		const line = rawLine.trim();
-		if (!line || line.startsWith("#")) continue;
-		const negated = line.startsWith("!");
-		let body = negated ? line.slice(1) : line;
-		const dirOnly = body.endsWith("/");
-		if (dirOnly) body = body.slice(0, -1);
-		const anchored = body.startsWith("/") || body.includes("/");
-		if (body.startsWith("/")) body = body.slice(1);
-		if (!body) continue;
-		rules.push({ negated, dirOnly, anchored, regex: compileGlob(body) });
-	}
-	return rules;
+export function matchesIgnoreRules(rules: Ignore, relPath: string, isDir: boolean): boolean {
+	return rules.ignores(isDir ? `${relPath}/` : relPath);
 }
 
-function ruleMatchesTarget(rule: IgnoreRule, target: string, targetIsDir: boolean): boolean {
-	if (rule.dirOnly && !targetIsDir) return false;
-	const basename = target.includes("/") ? target.slice(target.lastIndexOf("/") + 1) : target;
-	if (rule.anchored ? rule.regex.test(target) : rule.regex.test(basename) || rule.regex.test(target)) {
-		return true;
-	}
-	// A non-negated rule like ".trash/*" also prunes the directory ".trash" when all children match.
-	if (targetIsDir && !rule.negated && !rule.dirOnly && rule.anchored) {
-		return rule.regex.test(`${target}/_`);
+function isIgnored(contexts: readonly IgnoreContext[], path: string, directory: boolean): boolean {
+	const parts = path.split("/");
+	// A child .gitignore cannot revive a path inside an excluded parent.
+	for (let length = 1; length <= parts.length; length++) {
+		const candidate = parts.slice(0, length).join("/");
+		const isDirectory = length < parts.length || directory;
+		let ignored = false;
+		for (const { base, matcher } of contexts) {
+			if (base && !candidate.startsWith(`${base}/`)) continue;
+			const relative = base ? candidate.slice(base.length + 1) : candidate;
+			const result = matcher.test(isDirectory ? `${relative}/` : relative);
+			if (result.ignored) ignored = true;
+			else if (result.unignored) ignored = false;
+		}
+		if (ignored) return true;
 	}
 	return false;
-}
-
-export function matchesIgnoreRules(rules: readonly IgnoreRule[], relPath: string, isDir: boolean): boolean {
-	// If any ancestor directory is ignored, all descendants inside it are also ignored.
-	const parts = relPath.split("/");
-	let prefix = "";
-	for (let i = 0; i < parts.length - 1; i++) {
-		prefix = prefix ? `${prefix}/${parts[i]}` : parts[i];
-		let ancestorIgnored = false;
-		for (const rule of rules) {
-			if (ruleMatchesTarget(rule, prefix, true)) ancestorIgnored = !rule.negated;
-		}
-		if (ancestorIgnored) return true;
-	}
-	let ignored = false;
-	for (const rule of rules) {
-		if (ruleMatchesTarget(rule, relPath, isDir)) ignored = !rule.negated;
-	}
-	return ignored;
 }
 
 function getSharedGitCache(adapter: DataAdapter, dir: string): Record<string, unknown> {
@@ -238,12 +217,8 @@ async function readHeadBlobMap(
 		}
 		if (subtrees.length > 0) await Promise.all(subtrees);
 	};
-	try {
-		await walkTree(headOid, "");
-	} catch (error) {
-		if (isMissingError(error)) return new Map();
-		throw error;
-	}
+	// A resolved commit with a missing tree is an error, not an empty HEAD.
+	await walkTree(headOid, "");
 	adapterCache.set(key, blobs);
 	while (adapterCache.size > MAX_HEAD_TREES) {
 		adapterCache.delete(adapterCache.keys().next().value!);
@@ -258,9 +233,9 @@ function pathMatchesScope(path: string, scopes: readonly string[]): boolean {
 
 /**
  * Fast repository status scanner using cached/persisted HEAD trees, direct
- * .git/index v2/v3 parsing, compiled ignore rules, parallel directory walking,
- * and VerifiedHashCache. Returns null if the repository uses an unsupported
- * index format or core.autocrlf (caller falls back).
+ * .git/index v2/v3 parsing, directory-scoped ignore matchers, parallel directory walking,
+ * and VerifiedHashCache. Returns null for unsupported index features or
+ * core.autocrlf (caller falls back).
  */
 export async function readFastStatusMatrix(
 	adapter: DataAdapter,
@@ -293,7 +268,10 @@ export async function readFastStatusMatrix(
 	const indexPath = pathInRepo(dir, ".git/index");
 	metrics.statCalls += 1;
 	metrics.indexStatCalls += 1;
-	const indexStat = await adapter.stat(indexPath).catch(() => null);
+	const indexStat = await adapter.stat(indexPath).catch((error) => {
+		if (isMissingError(error)) return null;
+		throw error;
+	});
 	if (indexStat && indexStat.type === "file") {
 		const rawIndex = new Uint8Array(await adapter.readBinary(indexPath));
 		const parsed = parseGitIndexBinary(rawIndex);
@@ -305,176 +283,80 @@ export async function readFastStatusMatrix(
 	// 3. Read immutable HEAD tree (reconstructed from saved delta on cold startup, or cached in memory).
 	const headMap = await readHeadBlobMap(adapter, fs, dir, indexChecksum, indexMap);
 
-	// 4. Load root .git/info/exclude once; per-directory .gitignore files load once per visited folder.
-	const baseIgnoreRules: IgnoreRule[] = [];
+	// One filesystem inventory for every scan. Loaded metadata only saves stat
+	// calls; it never decides whether a path exists or whether a folder is complete.
+	const contexts: IgnoreContext[] = [];
 	try {
-		const text = await adapter.read(pathInRepo(dir, ".git/info/exclude"));
-		baseIgnoreRules.push(...compileIgnoreRules(text));
+		contexts.push({ base: "", matcher: compileIgnoreRules(await adapter.read(pathInRepo(dir, ".git/info/exclude"))) });
 	} catch (error) {
 		if (!isMissingError(error)) throw error;
 	}
-
-	// Build tracked directory set so ignored directories with tracked files are never skipped.
 	const tracked = new Set<string>([...headMap.keys(), ...indexMap.keys()]);
-	const trackedDirs = new Set<string>(["."]);
-	for (const p of tracked) {
-		const parts = p.split("/");
+	const trackedDirs = new Set<string>();
+	for (const path of tracked) {
+		const parts = path.split("/");
 		for (let i = 1; i < parts.length; i++) trackedDirs.add(parts.slice(0, i).join("/"));
 	}
-
-	// 5. Collect worktree stats in parallel with bounded concurrency (32), using loadedStats as a stat shortcut.
 	const worktreeStats = new Map<string, Stat>();
 	const nestedGitDirs = new Set<string>();
-	const nestedGitChecks = new Map<string, Promise<boolean>>();
-	const isNestedGit = (relDir: string): Promise<boolean> => {
-		if (relDir === "." || relDir === ".git" || relDir.startsWith(".git/") || trackedDirs.has(relDir)) {
-			return Promise.resolve(false);
-		}
-		let pending = nestedGitChecks.get(relDir);
-		if (!pending) {
-			pending = limit(async () => {
-				metrics.nestedRepositoryChecks += 1;
-				if (await adapter.exists(pathInRepo(dir, `${relDir}/.git`))) {
-					nestedGitDirs.add(relDir);
-					return true;
-				}
-				return false;
-			});
-			nestedGitChecks.set(relDir, pending);
-		}
-		return pending;
+	const relativePath = (full: string): string => {
+		const normalized = full.replace(/^\.\//, "");
+		return dir !== "." && normalized.startsWith(`${dir}/`) ? normalized.slice(dir.length + 1) : normalized;
 	};
-	const isInsideNestedGit = (relPath: string): boolean => {
-		for (const nested of nestedGitDirs) {
-			if (relPath === nested || relPath.startsWith(`${nested}/`)) return true;
+	const walkDirectory = async (relative: string, inherited: readonly IgnoreContext[]): Promise<void> => {
+		if (!pathMatchesScope(relative, scopes)) return;
+		if (relative !== "." && !trackedDirs.has(relative) && isIgnored(inherited, relative, true)) return;
+		const full = relative === "." ? dir : pathInRepo(dir, relative);
+		metrics.directoryLists++;
+		const listed = await limit(() => readDirectoryMetadata(adapter, full));
+		// The fresh listing itself discovers nested repositories, even when the
+		// parent tracks descendants. No extra exists() bridge call is needed.
+		if (relative !== ".") {
+			metrics.nestedRepositoryChecks++;
+			if ([...listed.files, ...listed.folders].some((path) => relativePath(path) === `${relative}/.git`)) {
+				nestedGitDirs.add(relative);
+				return;
+			}
 		}
+		let rules = inherited;
+		const ignorePath = relative === "." ? ".gitignore" : `${relative}/.gitignore`;
+		if (listed.files.some((path) => relativePath(path) === ignorePath)) {
+			try {
+				const content = await limit(() => adapter.read(pathInRepo(dir, ignorePath)));
+				rules = [...inherited, { base: relative === "." ? "" : relative, matcher: compileIgnoreRules(content) }];
+			} catch (error) {
+				if (!isMissingError(error)) throw error;
+			}
+		}
+		const extraFolders: string[] = [];
+		await Promise.all(listed.files.map(async (entry) => {
+			const path = relativePath(entry);
+			if (path === ".git" || path.startsWith(".git/") || !pathMatchesScope(path, scopes)) return;
+			if (!tracked.has(path) && isIgnored(rules, path, false)) return;
+			const vaultPath = pathInRepo(dir, path);
+			const loaded = listed.stats.get(vaultPath) ?? loadedStats?.get(vaultPath);
+			if (loaded?.type === "file") {
+				worktreeStats.set(path, { ...loaded });
+				return;
+			}
+			metrics.statCalls++;
+			try {
+				const stat = await limit(() => adapter.stat(vaultPath));
+				if (stat?.type === "file") worktreeStats.set(path, stat);
+				else if (stat?.type === "folder") extraFolders.push(path);
+			} catch (error) {
+				if (!isMissingError(error)) throw error;
+			}
+		}));
+		const folders = new Set([...listed.folders.map(relativePath), ...extraFolders]);
+		await Promise.all([...folders].filter((path) => path !== ".git" && !path.startsWith(".git/"))
+			.map((path) => walkDirectory(path, rules)));
+	};
+	await walkDirectory(".", contexts);
+	const isInsideNestedGit = (path: string): boolean => {
+		for (const nested of nestedGitDirs) if (path === nested || path.startsWith(`${nested}/`)) return true;
 		return false;
 	};
-
-	const hasLoadedFolders = Boolean(
-		loadedStats && [...loadedStats.values()].some((stat) => stat.type === "folder"),
-	);
-
-	if (loadedStats && hasLoadedFolders) {
-		const prefix = dir === "." ? "" : `${dir}/`;
-		const candidateDirs: string[] = [];
-		for (const [rawVaultPath, stat] of loadedStats) {
-			const vaultPath = rawVaultPath.replace(/^\/+|\/+$/g, "") || ".";
-			if (dir !== "." && vaultPath !== dir && !vaultPath.startsWith(prefix)) continue;
-			const rel = dir === "." ? vaultPath : vaultPath === dir ? "." : vaultPath.slice(prefix.length);
-			if (!rel || rel === "." || rel === ".git" || rel.startsWith(".git/")) continue;
-			if (!pathMatchesScope(rel, scopes)) continue;
-			if (stat.type === "folder") candidateDirs.push(rel);
-			else if (stat.type === "file") worktreeStats.set(rel, stat);
-		}
-		await Promise.all(
-			candidateDirs.map(async (relDir) => {
-				if (!trackedDirs.has(relDir) && matchesIgnoreRules(baseIgnoreRules, relDir, true)) return;
-				await isNestedGit(relDir);
-			}),
-		);
-		// List root directory once to discover untracked root dotfiles (e.g. .gitignore) omitted by Obsidian's Vault index.
-		if (pathMatchesScope(".", scopes)) {
-			metrics.directoryLists += 1;
-			const rootListed = await limit(() => adapter.list(dir));
-			const stripRoot = (full: string): string => {
-				const norm = full.replace(/^\.\//, "");
-				return dir !== "." && norm.startsWith(`${dir}/`) ? norm.slice(dir.length + 1) : norm;
-			};
-			await Promise.all(
-				rootListed.files.map(async (file) => {
-					const rel = stripRoot(file);
-					if (rel === ".git" || rel.startsWith(".git/") || worktreeStats.has(rel) || !pathMatchesScope(rel, scopes)) return;
-					if (!tracked.has(rel) && matchesIgnoreRules(baseIgnoreRules, rel, false)) return;
-					metrics.statCalls += 1;
-					try {
-						const st = await limit(() => adapter.stat(pathInRepo(dir, rel)));
-						if (st && st.type === "file") worktreeStats.set(rel, st);
-					} catch (error) {
-						if (!isMissingError(error)) throw error;
-					}
-				}),
-			);
-		}
-		// Check any tracked hidden/dotfiles in subdirectories (starting with "." or containing "/.").
-		const trackedHidden = [...tracked].filter(
-			(rel) => (rel.startsWith(".") || rel.includes("/.")) && !worktreeStats.has(rel) && pathMatchesScope(rel, scopes),
-		);
-		await Promise.all(
-			trackedHidden.map(async (rel) => {
-				metrics.statCalls += 1;
-				try {
-					const st = await limit(() => adapter.stat(pathInRepo(dir, rel)));
-					if (st && st.type === "file") worktreeStats.set(rel, st);
-				} catch (error) {
-					if (!isMissingError(error)) throw error;
-				}
-			}),
-		);
-		for (const rel of [...worktreeStats.keys()]) {
-			if (isInsideNestedGit(rel)) worktreeStats.delete(rel);
-			else if (!tracked.has(rel) && matchesIgnoreRules(baseIgnoreRules, rel, false)) worktreeStats.delete(rel);
-		}
-	} else {
-		const visitedDirs = new Set<string>();
-		const walkDir = async (relDir: string, inheritedRules: readonly IgnoreRule[]): Promise<void> => {
-			if (visitedDirs.has(relDir) || !pathMatchesScope(relDir, scopes)) return;
-			if (relDir !== "." && !trackedDirs.has(relDir) && matchesIgnoreRules(inheritedRules, relDir, true)) return;
-			if (relDir !== "." && await isNestedGit(relDir)) return;
-			visitedDirs.add(relDir);
-			metrics.directoryLists += 1;
-			const listed = await limit(() => adapter.list(relDir === "." ? dir : pathInRepo(dir, relDir)));
-			const strip = (full: string): string => {
-				const norm = full.replace(/^\.\//, "");
-				return dir !== "." && norm.startsWith(`${dir}/`) ? norm.slice(dir.length + 1) : norm;
-			};
-			let dirRules = inheritedRules;
-			const gitignoreRel = relDir === "." ? ".gitignore" : `${relDir}/.gitignore`;
-			if (listed.files.some((file) => strip(file) === gitignoreRel)) {
-				try {
-					const text = await limit(() => adapter.read(pathInRepo(dir, gitignoreRel)));
-					const localRules = compileIgnoreRules(text);
-					if (localRules.length > 0) dirRules = [...inheritedRules, ...localRules];
-				} catch (error) {
-					if (!isMissingError(error)) throw error;
-				}
-			}
-
-			const extraFolders: string[] = [];
-			await Promise.all(
-				listed.files.map(async (file) => {
-					const rel = strip(file);
-					if (rel === ".git" || rel.startsWith(".git/") || !pathMatchesScope(rel, scopes)) return;
-					const localRel = relDir === "." ? rel : rel.slice(relDir.length + 1);
-					if (!tracked.has(rel) && (matchesIgnoreRules(dirRules, rel, false) || (localRel !== rel && matchesIgnoreRules(dirRules, localRel, false)))) return;
-					const fullVaultPath = pathInRepo(dir, rel);
-					const loaded = loadedStats?.get(fullVaultPath);
-					if (loaded && loaded.type === "file") {
-						worktreeStats.set(rel, loaded);
-						return;
-					}
-					metrics.statCalls += 1;
-					try {
-						const st = await limit(() => adapter.stat(fullVaultPath));
-						if (!st) return;
-						if (st.type === "file") worktreeStats.set(rel, st);
-						else if (st.type === "folder") extraFolders.push(rel);
-					} catch (error) {
-						if (!isMissingError(error)) throw error;
-					}
-				}),
-			);
-
-			const childFolders = [
-				...listed.folders.map(strip).filter((rel) => rel !== ".git" && !rel.startsWith(".git/")),
-				...extraFolders,
-			];
-			if (childFolders.length > 0) {
-				await Promise.all(childFolders.map((rel) => walkDir(rel, dirRules)));
-			}
-		};
-		await walkDir(".", baseIgnoreRules);
-	}
 
 	// 6. Three-way comparison with VerifiedHashCache safeguards.
 	const allPaths = new Set<string>([...headMap.keys(), ...indexMap.keys(), ...worktreeStats.keys()]);
@@ -502,6 +384,7 @@ export async function readFastStatusMatrix(
 					&& indexEntry
 					&& indexEntry.size === before.size
 					&& indexEntry.mtimeSeconds === Math.floor(before.mtime / 1000)
+					&& indexEntry.ctimeSeconds === Math.floor(before.ctime / 1000)
 					&& Math.max(before.ctime, before.mtime) < startedAt - 2000
 				) {
 					workdirOid = indexEntry.oid;

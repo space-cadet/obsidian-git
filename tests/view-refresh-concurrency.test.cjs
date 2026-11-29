@@ -3,6 +3,8 @@ const test = require('node:test');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
+const { loadTypeScript } = require('./support/load-typescript.cjs');
+const { RepositoryChangesStore } = loadTypeScript('src/RepositoryChangesStore.ts');
 
 function deferred() {
  let resolve;
@@ -13,13 +15,35 @@ function fixture() {
  const remote = [];
  const local = [];
  const detailReads = [];
+ const statusReads = [];
+ class TFile {}
+ class TFolder {}
  const repository = {
+  readChanges: async (...args) => { statusReads.push(args); return []; },
   readCommitChanges: async (_adapter, _root, hash) => { detailReads.push(hash); return []; },
   readCommits: (_adapter, _root, depth) => { const job = deferred(); job.depth = depth; local.push(job); return job.promise; },
   readRemoteCommits: () => { const job = deferred(); remote.push(job); return job.promise; },
-  inspectLocalRepository: async () => ({ kind: 'ready', repositoryPath: '.', branch: 'main', head: 'abc' }),
+  inspectLocalRepository: async (_adapter, root) => ({ kind: 'ready', repositoryPath: root, branch: 'main', head: 'abc' }),
   invalidateRepositorySnapshot: () => {},
  };
+ const stores = new Map();
+ let loadedMetadataReads = 0;
+ const loadedMetadata = new Map([['note.md', { type: 'file', size: 1, mtime: 1000, ctime: 1000 }]]);
+ function getStore(root) {
+  if (!stores.has(root)) {
+   const store = new RepositoryChangesStore({ adapter: {}, root,
+    inspect: (...args) => repository.inspectLocalRepository(...args),
+    read: (...args) => repository.readChanges(...args),
+    preview: (...args) => changesCache.cachedChangesPreview(...args),
+    save: (...args) => changesCache.cacheChangesSnapshot(...args), clear: () => {},
+    loadedStats: () => { loadedMetadataReads++; return loadedMetadata; },
+   });
+   // Seed only the view fixture. Store lifecycle and transitions have their own tests.
+   store.value = { repository: { kind: 'ready', repositoryPath: root, branch: 'main', head: 'abc' }, changes: null, freshness: 'unknown', phase: 'idle', error: null };
+   stores.set(root, store);
+  }
+  return stores.get(root);
+ }
  const exports = {};
  const code = ts.transpileModule(fs.readFileSync('src/GitSyncView.ts', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
@@ -33,7 +57,7 @@ function fixture() {
  };
  vm.runInNewContext(code, {
   exports, Date, Map, Set, Promise,
-  require: name => name === 'obsidian' ? { ItemView: class {} }
+  require: name => name === 'obsidian' ? { ItemView: class {}, TFile, TFolder }
    : name === './CommitHistoryCache' ? { cachedHistoryPreview: () => undefined, cachedCommitDetails: () => undefined, clearRepositoryHistoryCache: () => {} }
    : name === './ChangesSnapshotCache' ? changesCache
    : name === './repository' ? repository
@@ -42,23 +66,24 @@ function fixture() {
  });
  const view = Object.create(exports.GitSyncView.prototype);
  Object.assign(view, {
-  plugin: { settings: { repositoryPath: '.', branchName: 'main' }, recordActivity() {} },
-  app: { vault: { adapter: {} } }, contentEl: { isConnected: true },
-  repositoryState: { kind: 'ready' }, refreshGeneration: 7, remoteHistoryGeneration: 0,
+  plugin: { settings: { repositoryPath: '.', branchName: 'main' }, recordActivity() {}, getChangesStore: getStore },
+  app: { vault: { adapter: {} }, workspace: { activeLeaf: null } }, contentEl: { isConnected: true },
+  repositoryChanges: getStore('.'), repositoryHistoryRefreshing: false, refreshGeneration: 7, remoteHistoryGeneration: 0,
   activeTab: 'Changes', commitSource: 'local', commitDepth: new Map(), commitHasMore: new Map(),
   commitHistoryRepositoryPath: '.', commitHistoryBranchName: 'main',
-  changeSelection: { retainAvailablePaths() {} },
+  changeSelection: { retainAvailablePaths() {}, clear() {} },
+  commitChangesErrors: new Map(), changeFilters: new Map(), changeSorts: new Map(),
+  collapsedSections: new Set(), collapsedChangeFolders: new Set(),
   commitChangesCache: new Map(), commitChangesLoading: new Set(),
-  render() {}, hydrateCommitChanges: value => value, recordRepositoryActivity() {},
-  flushPendingIntegrationStagePaths() {},
+  render() {}, renderChangesState() {}, hydrateCommitChanges: value => value, recordRepositoryActivity() {},
  });
- return { view, remote, local, detailReads, savedSnapshots, setPreview: value => { previewChanges = value; } };
+ return { view, remote, local, detailReads, statusReads, TFile, store: getStore('.'), repository, stores, getStore, metadataReads: () => loadedMetadataReads, savedSnapshots, setPreview: value => { previewChanges = value; } };
 }
 
 test('remote history refresh does not abandon an in-flight Changes scan or leave its spinner active', async () => {
- const { view, remote } = fixture();
+ const { view, remote, repository } = fixture();
  const changes = deferred();
- view.readChangesForRefresh = () => changes.promise;
+ repository.readChanges = () => changes.promise;
  const full = view.refreshRepositoryState();
  await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
  // Wait until inspection has completed and the working-tree scan is active.
@@ -94,9 +119,9 @@ test('late history reads cannot overwrite a newer history result or repository s
 });
 
 test('a temporarily detached mobile drawer retains completed Changes and clears the refresh indicator', async () => {
- const { view } = fixture();
+ const { view, repository } = fixture();
  const changes = deferred();
- view.readChangesForRefresh = () => changes.promise;
+ repository.readChanges = () => changes.promise;
  const full = view.refreshRepositoryState();
  while (view.repositoryState.kind !== 'ready') await Promise.resolve();
  view.contentEl.isConnected = false;
@@ -108,7 +133,7 @@ test('a temporarily detached mobile drawer retains completed Changes and clears 
 
 test('history loads only the selected source in pages of 30 without waiting for a Changes scan', async () => {
  const { view, remote, local } = fixture();
- view.repositoryRefreshInProgress = true;
+ view.repositoryHistoryRefreshing = true;
  const request = view.loadCommitHistories('test');
  assert.equal(local.length, 1);
  assert.equal(remote.length, 0);
@@ -129,16 +154,16 @@ test('history loads only the selected source in pages of 30 without waiting for 
 });
 
 test('refreshing the Commits page skips the working-tree scan', async () => {
- const { view, local } = fixture();
+ const { view, local, repository } = fixture();
  view.activeTab = 'Commits';
- view.readChangesForRefresh = () => { throw new Error('must not scan working files'); };
+ repository.readChanges = () => { throw new Error('must not scan working files'); };
  view.changeSelection.clear = () => {};
  const request = view.refreshRepositoryState('manual-refresh');
  while (local.length === 0) await Promise.resolve();
  local[0].resolve({ commits: [{ oid: 'fresh' }], hasMore: false });
  await request;
  assert.equal(view.commits[0].oid, 'fresh');
- assert.equal(view.changesRefreshRequired, undefined);
+ assert.equal(view.changesRefreshRequired, false);
  assert.equal(view.repositoryRefreshInProgress, false);
 });
 
@@ -154,10 +179,9 @@ test('history prefetches details for only the first three commits', async () => 
 });
 
 test('history-only refresh preserves the Changes list without introducing a warning', async () => {
- const { view, local } = fixture();
+ const { view, local, store } = fixture();
  view.activeTab = 'Commits';
- view.changes = [{ path:'note.md',status:'Modified',staged:false }];
- view.changesRefreshRequired = false;
+ store.value = { ...store.state, changes: [{ path:'note.md',status:'Modified',staged:false }], freshness: 'current' };
  view.changesRefreshReason = '';
  const request = view.refreshRepositoryState('history-only');
  while(local.length === 0) await Promise.resolve();
@@ -186,11 +210,9 @@ test('remote history survives a temporarily detached mobile drawer and is reused
 });
 
 test('remote history requests during repository inspection do not invalidate Changes', async () => {
- const { view, remote } = fixture();
+ const { view, remote, store } = fixture();
  const changes = [{ path: 'note.md', status: 'Modified', staged: false }];
- view.changes = changes;
- view.changesRefreshRequired = false;
- view.repositoryState = { kind: 'checking', repositoryPath: '.' };
+ store.value = { ...store.state, changes, freshness: 'current', phase: 'inspecting' };
  await view.refreshRemoteHistory();
  assert.equal(remote.length, 0);
  assert.equal(view.changes, changes);
@@ -213,11 +235,11 @@ test('changing the configured remote branch discards history from the previous b
 });
 
 test('saved Changes preview hydrates immediately while background scan reconciles', async () => {
- const { view, savedSnapshots, setPreview } = fixture();
+ const { view, savedSnapshots, setPreview, repository } = fixture();
  setPreview([{ path: 'cached.md', status: 'Modified', staged: true }]);
  const changes = deferred();
- view.readChangesForRefresh = () => changes.promise;
- const refresh = view.refreshRepositoryState('view-open');
+ repository.readChanges = () => changes.promise;
+ const refresh = view.refreshRepositoryState('view-open', 'open');
  assert.deepEqual(view.changes, [{ path: 'cached.md', status: 'Modified', staged: true }]);
  assert.equal(view.changesPreviewOnly, true);
  while (view.repositoryState.kind !== 'ready') await Promise.resolve();
@@ -227,4 +249,51 @@ test('saved Changes preview hydrates immediately while background scan reconcile
  assert.equal(view.changesPreviewOnly, false);
  assert.equal(savedSnapshots.length, 1);
  assert.equal(savedSnapshots[0].changes[0].path, 'live.md');
+});
+
+
+test('opening, manual refresh, and verification reach the store with distinct read policies', async () => {
+ const { view, statusReads, metadataReads } = fixture();
+ await view.refreshRepositoryState('view-open', 'open');
+ assert.equal(statusReads[0][4].loadedStats.size, 1);
+ await view.refreshRepositoryState('manual-refresh');
+ await view.refreshRepositoryState('verify-contents', 'verify');
+ assert.equal(metadataReads(), 1);
+ assert.equal(statusReads[1][4].loadedStats, undefined);
+ assert.equal(statusReads[2][4].loadedStats, undefined);
+ assert.equal(statusReads[2][4].forceVerify, true);
+});
+
+
+test('switching repositories during a scan cannot replace the newly selected Changes list', async () => {
+ const { view, repository, savedSnapshots } = fixture();
+ const reads = [];
+ repository.readChanges = (_adapter, root) => { const job = deferred(); reads.push({root, ...job}); return job.promise; };
+ const old = view.refreshRepositoryState('manual-refresh');
+ while (!reads.length) await Promise.resolve();
+ view.plugin.settings.repositoryPath = 'other';
+ const next = view.refreshRepositoryState('repository-switch');
+ while (reads.length < 2) await Promise.resolve();
+ reads[1].resolve([{path:'new.md',status:'Modified',staged:false}]); await next;
+ reads[0].resolve([{path:'old.md',status:'Modified',staged:false}]); await old;
+ assert.equal(view.changes[0].path,'new.md');
+ assert.equal(view.repositoryState.repositoryPath,'other');
+ assert.ok(savedSnapshots.some(entry => entry.root === '.' && entry.changes[0].path === 'old.md'));
+});
+
+test('consecutive store changes produce one view update using the latest state', async () => {
+ const { view, store } = fixture();
+ view.repositoryChanges=null;
+ view.backgroundViewOpen=true;
+ store.value={...store.state, freshness:'current', changes:[{path:'a.md',status:'Modified',staged:false}]};
+ let renders=0;
+ view.renderChangesState=()=>{renders++;};
+ view.bindChangesStore();
+ store.applyStaging(store.state.changes,true);
+ store.applyStaging(store.state.changes,false);
+ assert.equal(renders,0);
+ await Promise.resolve();
+ assert.equal(renders,1);
+ assert.equal(view.changes[0].staged,false);
+ view.unsubscribeChanges();
 });
