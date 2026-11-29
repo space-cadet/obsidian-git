@@ -1,8 +1,237 @@
 # Edit History
 
-*Last Updated: 2026-09-30 09:34:50 IST*
+*Last Updated: 2026-11-29 14:32:06 IST*
 
 ---
+
+## 2026-11-29
+
+#### 14:32:06 IST - T4/T3/T14/T15/T10: Fix scanner correctness, retain Android metadata and rewrite Changes refresh
+- Modified `src/FastStatusScanner.ts` - Unify discovery, fix ignore semantics, retain caches and tighten index fallback
+- Modified `src/GitSyncView.ts` - Subscribe to repository-owned Changes and coalesce redraws
+- Modified `src/main.ts` - Own repository stores and route events and integration updates
+- Created `src/DirectoryMetadata.ts` - Retain fresh native directory metadata with public fallback
+- Created `src/RepositoryChangesStore.ts` - Own refresh scheduling, previews, state and mutation reconciliation
+- Created `tests/directory-metadata.test.cjs` - Verify metadata freshness and compatibility fallback
+- Created `tests/repository-changes-store.test.cjs` - Verify races, background policy, isolation and partial-stage commits
+- Modified `tests/fast-status-scanner.test.cjs` - Compare ignore discovery against native Git and test index fallback
+- Modified `tests/view-refresh-concurrency.test.cjs` - Exercise store integration, repository switches and redraw batching
+- Modified `package.json` - Declare ignore dependency
+- Modified `pnpm-lock.yaml` - Lock ignore dependency
+- Modified `memory-bank/tasks/T3.md` - 2026-11-29 refresh rewrite closeout
+- Modified `memory-bank/tasks/T4.md` - 2026-11-29 refresh rewrite closeout
+- Modified `memory-bank/tasks/T14.md` - 2026-11-29 refresh rewrite closeout
+- Modified `memory-bank/tasks/T15.md` - 2026-11-29 refresh rewrite closeout
+- Modified `memory-bank/tasks/T10.md` - 2026-11-29 refresh rewrite closeout
+- Modified `memory-bank/implementation-details/latency-benchmarking.md` - 2026-11-29 corrected scanner and native metadata
+- Modified `memory-bank/implementation-details/code-quality-modularity.md` - 2026-11-29 Changes ownership rewrite
+- Modified `memory-bank/implementation-details/app-wide-test-coverage.md` - 2026-11-29 verified baseline
+- Modified `memory-bank/implementation-details/platform-verification.md` - 2026-11-29 corrected refresh subsystem verification
+- Modified `memory-bank/sessions/2026-11-29-morning.md` - 2026-11-29 14:32 IST — Scanner correctness and refresh rewrite
+- Modified `memory-bank/session_cache.md` - 2026-11-29 14:32 IST — Scanner correctness and refresh rewrite
+- Modified `memory-bank/activeContext.md` - Record completed refresh rewrite and measured acceptance
+- Modified `memory-bank/changelog.md` - 2026-11-29 14:32 IST — Scanner correctness and refresh rewrite
+- Modified `memory-bank/edit_history.md` - Refresh generated view from canonical edit chunk
+
+#### 11:41:31 IST - T1, T3, T4, T5, T6, T8, T10, T14, T15: Mobile UI refinement, page-specific menus, Changes preview cache, and fast status scanner
+- Created `src/ChangesSnapshotCache.ts` - Persist bounded Changes preview snapshots and HEAD-vs-index deltas in localStorage.
+- Created `src/FastStatusScanner.ts` - Add fast status scanner with cached HEAD trees, direct .git/index v2/v3 parsing, compiled .gitignore pruning, parallel walk, and loadedStats shortcut.
+- Modified `src/GitSyncView.ts` - Add collapsible top commit composer, active filter chip, page-specific top overflow menus, Select all toggle, Invert selection, row diff/restore actions, preview hydration, and onLayoutReady gating.
+- Modified `src/ChangeSelection.ts` - Add invert selection helper.
+- Modified `src/dialogs.ts` - Add FileDiffModal for viewing staged and unstaged file diffs.
+- Modified `src/CommitHistoryCache.ts` - Add clearRepositoryHistoryCache helper for Commits reload action.
+- Modified `src/main.ts` - Configure ChangesSnapshotCache and add clearActivityLog and exportActivityLogToVault helpers.
+- Modified `src/repository.ts` - Route readStatusMatrix through readFastStatusMatrix with fallback to readCachedStatusMatrix.
+- Modified `styles.css` - Restore labeled mobile bulk stage/unstage buttons and folder icons, style collapsible commit composer and diff viewer, and reduce mobile button sizes.
+- Created `tests/changes-snapshot-cache.test.cjs` - Cover Changes snapshot persistence, isolation, and malformed payload handling.
+- Created `tests/fast-status-scanner.test.cjs` - Cover Git index binary validation, compiled ignore ancestor/glob matching, and HEAD-vs-index delta reconstruction.
+- Modified `tests/change-selection.test.cjs` - Cover selection inversion.
+- Modified `tests/repository-status-cache.test.cjs` - Allow zero reads of nonexistent .gitignore/.git/info/exclude files.
+- Modified `tests/view-refresh-concurrency.test.cjs` - Cover immediate Changes preview hydration and background reconciliation.
+- Created `memory-bank/sessions/2026-11-29-morning.md` - Record session work, 73-test verification, and Android 2.4s scan timing.
+- Modified `memory-bank/activeContext.md` - Record 2026-11-29 UI, cache, scanner, and Android timing updates.
+- Modified `memory-bank/changelog.md` - Add 2026-11-29 entries for UI, preview cache, fast scanner, and tests.
+- Modified `memory-bank/implementation-details/latency-benchmarking.md` - Record FastStatusScanner and ChangesSnapshotCache synthetic and Android timings.
+- Modified `memory-bank/implementation-details/platform-verification.md` - Record Android CPH2661 adb install and 2,407 ms cold scan measurement.
+- Modified `memory-bank/edit_history.md` - Mirror canonical edit chunk in history view.
+
+## 2026-11-28
+
+#### 17:13:03 IST - T1, T3, T4, T5, T6, T9, T10, T12, T14, T15, T16, T39b: Record mobile UI, history, provider, and verification work
+- Modified `src/GitSyncView.ts` - Compact mobile repository/Changes controls, restore direct row staging shortcuts, and keep refresh work alive across temporary view detachment.
+- Modified `src/CommitHistoryPanel.ts` - Compact commit rows and preserve the Local/Remote selector placement beneath the heading.
+- Modified `src/RemoteOperationController.ts` - Avoid copying every remote progress message into Activity.
+- Modified `src/integrationProvider.ts` - Add `git.diff`, `git.diff_stat`, `git.unstage`, and confirmed `git.restore`; keep repository targeting and result limits explicit.
+- Modified `src/main.ts` - Configure persistent commit-history metadata storage.
+- Modified `src/repository.ts` - Add bounded diff/history-cache integration and expose packed Git metadata to status reads.
+- Modified `styles.css` - Apply compact mobile typography and remove excess bottom-toolbar spacing.
+- Created `src/CommitHistoryCache.ts` - Validate and persist bounded commit summaries, ref previews, and changed-file lists.
+- Created `src/GitDiff.ts` - Generate bounded tracked-file diffs for staged, unstaged, and ref-range comparisons.
+- Modified `tests/repository-status-cache.test.cjs` - Cover packed HEAD objects after loose-object removal.
+- Created `tests/commit-history-cache.test.cjs` - Cover persistent history and detail-cache validation/limits.
+- Created `tests/git-diff.test.cjs` - Cover staged, unstaged, ranged, filtered, and bounded diff behavior.
+- Created `tests/view-refresh-concurrency.test.cjs` - Cover overlapping generations, stale results, and detached mobile views.
+- Modified `memory-bank/tasks/T1.md` - Record the compact mobile shell and Android reload evidence.
+- Modified `memory-bank/tasks/T3.md` - Record packed-object status handling and its regression test.
+- Modified `memory-bank/tasks/T4.md` - Record mobile Changes controls, refresh resilience, and the unresolved stale-state prompt.
+- Modified `memory-bank/tasks/T5.md` - Record operation-level Activity summaries.
+- Modified `memory-bank/tasks/T6.md` - Record compact history, bounded cache, 30-item pages, and the repeated Remote load issue.
+- Modified `memory-bank/tasks/T9.md` - Record the GitHub API rate limit and direct-install workaround.
+- Modified `memory-bank/tasks/T10.md` - Record Android install/reload and test/build evidence separately from full workflow acceptance.
+- Modified `memory-bank/tasks/T12.md` - Record the new read-only diff tools and their limits.
+- Modified `memory-bank/tasks/T14.md` - Record new helper modules and the pending history-controller extraction.
+- Modified `memory-bank/tasks/T15.md` - Record 59 tests and the new focused coverage.
+- Modified `memory-bank/tasks/T16.md` - Record Android install/reload without claiming full multi-repository acceptance.
+- Modified `memory-bank/tasks/T39b.md` - Record unstage and confirmed restore tools plus remaining write tools.
+- Modified `memory-bank/implementation-details/plugin-ui-shell.md` - Record the one-line mobile header and removed bottom toolbar.
+- Modified `memory-bank/implementation-details/vault-local-repository.md` - Document the packed-object status fix.
+- Modified `memory-bank/implementation-details/changes-panel.md` - Record compact row actions, detached-view refresh handling, and the unresolved prompt.
+- Modified `memory-bank/implementation-details/activity-logging.md` - Document bulk-operation summaries and removal of duplicate remote-message entries.
+- Modified `memory-bank/implementation-details/commits-history.md` - Document the bounded persistent metadata cache, 30-item pages, and unresolved repeated Remote load.
+- Modified `memory-bank/implementation-details/latency-benchmarking.md` - Record refresh/cache changes, one device timing, and outstanding measurements.
+- Modified `memory-bank/implementation-details/integration-provider.md` - List the 13 tools, path/confirmation rules, limits, and remaining requested features.
+- Modified `memory-bank/implementation-details/platform-verification.md` - Record Android install/reload and the updater rate-limit result.
+- Modified `memory-bank/implementation-details/multi-repository-mobile-verification.md` - Distinguish Android install/reload smoke from full workflow acceptance.
+- Modified `memory-bank/implementation-details/code-quality-modularity.md` - Map `GitDiff` and `CommitHistoryCache`; retain the controller-extraction follow-up.
+- Modified `memory-bank/implementation-details/app-wide-test-coverage.md` - Record 59 local tests and coverage boundaries.
+- Modified `memory-bank/implementation-details/updater-release.md` - Record the rate-limited updater attempt without claiming it was fixed.
+- Modified `memory-bank/implementation-details/component-map.md` - Map new modules and current Android/test evidence.
+- Modified `memory-bank/activeContext.md` - Update current priorities and next actions, including repeated Remote history loads.
+- Modified `memory-bank/errorLog.md` - Record the packed-object status failure and its fix.
+- Modified `memory-bank/session_cache.md` - Point to the current session and record the latest working state.
+- Created `memory-bank/sessions/2026-11-28-afternoon.md` - Record completed work, evidence, and unresolved issues.
+- Modified `memory-bank/changelog.md` - Summarize the mobile UI, Git tools, cache, status fix, and Android installation.
+- Modified `memory-bank/edit_history.md` - Mirror this canonical edit chunk in the history view.
+
+## 2026-10-31
+
+#### 15:10:25 IST - T14, T15, T16, T17: Implement multi-repository workflows
+- Modified `.github/workflows/build.yml` - Run tests and production build before artifact checks.
+- Modified `src/GitSyncSettingTab.ts` - Present selected-repository configuration and vault-wide settings.
+- Modified `src/GitSyncView.ts` - Add repository selection, visible Add/Clone labels, concise root names, branch controls, index restore, and stale-result guards.
+- Modified `src/RemoteOperationController.ts` - Capture repository targets and queue remote operations; add clone result handling in `src/dialogs.ts`.
+- Modified `src/integrationProvider.ts` - Add repository listing and explicit repository IDs to Git tools.
+- Modified `src/main.ts` - Load/save registry state, select/register repositories, and scope credentials and operation contexts.
+- Modified `src/pluginData.ts` - Add schema-v2 repository migration, normalization, and selected-entry projection.
+- Modified `src/remote.ts` - Preserve configured remotes, scope credentials, coordinate writes, and check parent/child boundaries.
+- Modified `src/repository.ts` - Coordinate mutations, normalize refs/paths, and add branch and index-restore operations with nested-root protection.
+- Modified `styles.css` - Set 48px repository/branch touch targets and improve confirmation and error status readability.
+- Created `src/RepositoryMutationCoordinator.ts` - Serialize same-root writes and block overlapping roots.
+- Created `src/repositoryPaths.ts` - Normalize vault-relative paths and detect overlapping repository roots.
+- Modified `tests/support/load-typescript.cjs` - Load TypeScript dependencies with minimal Obsidian test stubs.
+- Created `tests/plugin-data.test.cjs` - Test migration, normalization, root safety, and selected-entry projection.
+- Created `tests/repository-coordinator.test.cjs` - Test same-root, overlapping-root, and sibling mutation scheduling.
+- Created `tests/repository-isolation.test.cjs` - Test local Git, provider targeting, branch switching, restore, packed refs, and nested boundaries.
+- Modified `memory-bank/tasks/T14.md` and `memory-bank/tasks/T15.md` - Record extraction follow-ups, 25-test coverage, and acceptance limits.
+- Modified `memory-bank/tasks/T16.md` and `memory-bank/tasks/T17.md` - Record partial feature implementation and remaining scope.
+- Modified `memory-bank/implementation-details/multi-repository-architecture.md` - Update registry, boundaries, contexts, and mutation ownership.
+- Modified `memory-bank/implementation-details/multi-repository-git-workflows.md` and `memory-bank/implementation-details/multi-repository-mobile-verification.md` - Record source evidence and remaining remote/host cases.
+- Modified `memory-bank/implementation-details/app-wide-test-coverage.md` - Update suite coverage and missing remote/host evidence.
+- Modified `memory-bank/implementation-details/code-quality-modularity.md` and `memory-bank/implementation-details/component-map.md` - Map new modules and retain the history extraction follow-up.
+- Modified `memory-bank/activeContext.md` - Update current implementation state, tests, host limits, and next actions.
+- Modified `memory-bank/session_cache.md` and `memory-bank/sessions/2026-10-31-day.md` - Record the implementation and verification evidence.
+- Modified `memory-bank/changelog.md` - Record T14/T15/T16/T17 source changes.
+- Updated `memory-bank/edit_history.md` - Refresh the generated view with this canonical edit chunk.
+
+#### 14:38:20 IST - T14, T15, T16, T17: Integrate registry foundation and feature work
+- Modified `.github/workflows/build.yml` - Run the test suite and production build before artifact verification.
+- Modified `src/main.ts` - Load, project, and persist the selected repository registry entry.
+- Modified `src/pluginData.ts` - Add schema-v2 registry migration, root normalization, and selected-entry helpers.
+- Modified `src/remote.ts` - Keep the SecretStorage key reference sourced from the plugin data contract.
+- Created `tests/plugin-data.test.cjs` - Cover migration, idempotence, root safety, deduplication, and selected-entry projection.
+- Modified `memory-bank/tasks/T14.md` - Align history and view extraction with T16/T17 feature seams.
+- Modified `memory-bank/tasks/T15.md` - Record registry tests and the configured CI test gate.
+- Modified `memory-bank/tasks/T16.md` - Record the T16a registry foundation and integrated T14/T15 ownership.
+- Modified `memory-bank/tasks/T17.md` - Record shared repository context and feature-owned tests.
+- Modified `memory-bank/implementation-details/app-wide-test-coverage.md` - Update test baseline and T15/T16/T17 ownership.
+- Modified `memory-bank/implementation-details/code-quality-modularity.md` - Align modularity work with T16/T17 feature development.
+- Modified `memory-bank/implementation-details/component-map.md` - Update current T14 and T16 ownership notes.
+- Modified `memory-bank/implementation-details/multi-repository-architecture.md` - Record schema-v2 registry and migration state.
+- Modified `memory-bank/activeContext.md` - Set T16a as the current implementation focus and reconcile next actions.
+- Modified `memory-bank/session_cache.md` - Record T16a progress and T14/T15 integration.
+- Modified `memory-bank/sessions/2026-10-31-day.md` - Record implementation, test, CI, and acceptance evidence.
+- Created `memory-bank/edits/2026-10-31/143820-T14-T15-T16-T17-integration.md` - Record this implementation and task alignment.
+- Updated `memory-bank/edit_history.md` - Refresh the view from the new edit chunk.
+
+#### 14:07:57 IST - T14, T15: Extract Changes state and establish test coverage
+- Created `src/ChangeListState.ts` - Move pure staging and path-refresh snapshot updates out of `GitSyncView`.
+- Modified `src/GitSyncView.ts` - Delegate Changes snapshot transformations to the state helper.
+- Modified `package.json` - Run the Node test suite before the production build.
+- Created `tests/change-selection.test.cjs` - Cover selection, range, and stale-path behavior.
+- Created `tests/change-list-state.test.cjs` - Cover staging and path-scoped snapshot updates.
+- Created `tests/support/load-typescript.cjs` - Load TypeScript helpers for the Node tests.
+- Modified `memory-bank/tasks/T14.md` - Record the ownership review, verification, and staged refactoring plan.
+- Modified `memory-bank/implementation-details/code-quality-modularity.md` - Document current ownership, target structure, flow diagrams, and extraction order.
+- Modified `memory-bank/implementation-details/component-map.md` - Update T14 ownership and next planned extraction.
+- Modified `memory-bank/implementation-details/changes-panel.md` - Record the Changes snapshot helper ownership.
+- Created `memory-bank/tasks/T15.md` - Track app-wide test coverage and acceptance limits.
+- Created `memory-bank/implementation-details/app-wide-test-coverage.md` - Record test layers, current coverage, CI gap, and rollout order.
+- Modified `memory-bank/tasks.md` - Register T15 as an active task.
+- Modified `memory-bank/activeContext.md` - Record current T14/T15 status and next actions.
+- Modified `memory-bank/session_cache.md` - Update T14/T15 progress and next-session focus.
+- Modified `memory-bank/sessions/2026-10-31-day.md` - Record T14/T15 changes and verification.
+- Created `memory-bank/edits/2026-10-31/140757-T14-T15-modularity-test-coverage.md` - Record this T14/T15 closeout.
+- Updated `memory-bank/edit_history.md` - Refresh the generated view from this edit chunk.
+
+#### 14:03:15 IST - T16: Record the T16 and T17 session-only documentation handoff
+- Modified `memory-bank/sessions/2026-10-31-day.md` - Record session-owned paths, shared-hunk boundaries, verification, and implementation follow-ups.
+- Modified `memory-bank/session_cache.md` - Record the documentation-only closeout scope and next T16 action without changing other-session focus.
+- Created `memory-bank/edits/2026-10-31/140315-T16-T17-session-closeout.md` - Record this user-requested session closeout.
+- Updated `memory-bank/edit_history.md` - Refresh the view with this canonical edit chunk.
+
+#### 13:50:23 IST - T16: Split core and secondary features into T16 and T17
+- Modified `memory-bank/tasks/T16.md` - Define or cross-reference core and secondary feature ownership and acceptance.
+- Created `memory-bank/tasks/T17.md` - Define or cross-reference core and secondary feature ownership and acceptance.
+- Modified `memory-bank/tasks.md` - Define or cross-reference core and secondary feature ownership and acceptance.
+- Modified `memory-bank/implementation-details/multi-repository-architecture.md` - Define or cross-reference core and secondary feature ownership and acceptance.
+- Modified `memory-bank/implementation-details/multi-repository-git-workflows.md` - Define or cross-reference core and secondary feature ownership and acceptance.
+- Modified `memory-bank/implementation-details/multi-repository-mobile-verification.md` - Define or cross-reference core and secondary feature ownership and acceptance.
+- Modified `memory-bank/activeContext.md` - Define or cross-reference core and secondary feature ownership and acceptance.
+- Modified `memory-bank/session_cache.md` - Define or cross-reference core and secondary feature ownership and acceptance.
+- Modified `memory-bank/sessions/2026-10-31-day.md` - Define or cross-reference core and secondary feature ownership and acceptance.
+- Modified `memory-bank/implementation-details/component-map.md` - Define or cross-reference core and secondary feature ownership and acceptance.
+- Created `memory-bank/edits/2026-10-31/135023-T16-core-T17-secondary-features.md` - Record the user-requested feature-based task split.
+- Updated `memory-bank/edit_history.md` - Refresh the view with this canonical edit chunk.
+
+#### 13:41:41 IST - T16: Plan the mobile multi-repository Git interface
+- Created `memory-bank/tasks/T16.md` - Define the T16 plan, scoped subtasks, architecture, workflow limits, or mobile acceptance.
+- Created `memory-bank/implementation-details/multi-repository-architecture.md` - Define the T16 plan, scoped subtasks, architecture, workflow limits, or mobile acceptance.
+- Created `memory-bank/implementation-details/multi-repository-git-workflows.md` - Define the T16 plan, scoped subtasks, architecture, workflow limits, or mobile acceptance.
+- Created `memory-bank/implementation-details/multi-repository-mobile-verification.md` - Define the T16 plan, scoped subtasks, architecture, workflow limits, or mobile acceptance.
+- Modified `memory-bank/activeContext.md` - Link the T16 plan while preserving concurrent modularity and testing records.
+- Modified `memory-bank/session_cache.md` - Link the T16 plan while preserving concurrent modularity and testing records.
+- Modified `memory-bank/sessions/2026-10-31-day.md` - Link the T16 plan while preserving concurrent modularity and testing records.
+- Modified `memory-bank/implementation-details/component-map.md` - Link the T16 plan while preserving concurrent modularity and testing records.
+- Modified `memory-bank/tasks.md` - Register T16 and the existing T15 task and reconcile task counts.
+- Created `memory-bank/edits/2026-10-31/134141-T16-mobile-multi-repository-plan.md` - Record the user-authorized T16 documentation update.
+- Updated `memory-bank/edit_history.md` - Refresh the generated view with this canonical edit chunk.
+
+#### 13:00:54 IST - T14: Extract selection state from GitSyncView
+- Created `src/ChangeSelection.ts` - Own selected paths, section anchors, click and range selection, and stale-path pruning.
+- Modified `src/GitSyncView.ts` - Delegate selection state while retaining DOM events and repository refresh/staging operations.
+- Modified `memory-bank/tasks/T14.md` - Record the selection-state extraction, build evidence, and remaining ownership review.
+- Modified `memory-bank/implementation-details/code-quality-modularity.md` - Add the selection module and clarify view ownership boundaries.
+- Modified `memory-bank/implementation-details/component-map.md` - Link the selection module and next review scope.
+- Modified `memory-bank/implementation-details/changes-panel.md` - Record selection-state ownership.
+- Modified `memory-bank/activeContext.md` - Update T14 state and next action.
+- Modified `memory-bank/session_cache.md` - Start the current T14 session and record progress.
+- Created `memory-bank/sessions/2026-10-31-day.md` - Record the review, extraction, verification limits, and next work.
+- Created `memory-bank/edits/2026-10-31/130054-T14-change-selection-state.md` - Record this source and Memory Bank update.
+- Updated `memory-bank/edit_history.md` - Regenerate the view from canonical edit chunks.
+
+## 2026-10-05
+
+#### 14:19:36 IST - T14: Register code quality task and document modular refactor
+- Created `memory-bank/tasks/T14.md` - Added the continuing code-quality, review, and modularity task.
+- Modified `memory-bank/tasks.md` - Registered T14 and refreshed task counts.
+- Created `memory-bank/implementation-details/code-quality-modularity.md` - Documented module ownership, component diagrams, verification, and remaining refactor work.
+- Modified `memory-bank/implementation-details/component-map.md` - Linked the T14 architecture record.
+- Modified `memory-bank/implementation-details/progress-errors-dialogs.md` - Corrected the documented owner of remote-operation queuing.
+- Modified `memory-bank/activeContext.md` - Added the T14 focus and current source-refactor status.
+- Modified `memory-bank/progress.md` - Recorded source/build evidence and remaining verification limits.
+- Modified `memory-bank/session_cache.md` - Updated the current session focus and T14 status.
+- Created `memory-bank/sessions/2026-10-05-day.md` - Recorded work, decisions, verification, and follow-up.
+- Created `memory-bank/edits/2026-10-05/141936-T14-code-quality-modularity.md` - Recorded the T14 source and Memory Bank changes.
 
 ## 2026-09-30
 
@@ -232,3 +461,11 @@
 - Created `memory-bank/implementation-details/progress-errors-dialogs.md` - Created memory-bank/implementation-details/progress-errors-dialogs.md
 - Created `memory-bank/implementation-details/updater-release.md` - Created memory-bank/implementation-details/updater-release.md
 - Created `memory-bank/implementation-details/platform-verification.md` - Created memory-bank/implementation-details/platform-verification.md
+
+#### 18:52:10 IST - T3/T4/T10/T14/T15/T16: Record Changes scan measurements and redesign plan
+- Modified `src/repository.ts` - Reuse loaded Obsidian file metadata, share Git tree reads, prune ignored paths while preserving tracked ignored files, and bound concurrent status reads.
+- Modified `src/GitSyncView.ts` - Retain completed history across detached mobile views and isolate history refreshes from working-tree state.
+- Modified `tests/repository-status-cache.test.cjs` - Cover ignored tracked paths, loaded metadata, bounded requests, and a synthetic 2,000-note scan.
+- Updated `memory-bank/tasks/T3.md`, `memory-bank/tasks/T4.md`, `memory-bank/tasks/T10.md`, `memory-bank/tasks/T14.md`, `memory-bank/tasks/T15.md`, and `memory-bank/tasks/T16.md` - Record repository scanning work, device evidence, test coverage, and the focused rewrite plan.
+- Updated `memory-bank/implementation-details/changes-panel.md`, `memory-bank/implementation-details/latency-benchmarking.md`, and `memory-bank/implementation-details/code-quality-modularity.md` - Document timings, limits, and acceptance constraints for repository-scoped Changes state and reconciliation.
+- Updated `memory-bank/activeContext.md`, `memory-bank/session_cache.md`, and `memory-bank/sessions/2026-11-28-afternoon.md` - Set the next focus on the Changes scanner redesign and preserve measured results.

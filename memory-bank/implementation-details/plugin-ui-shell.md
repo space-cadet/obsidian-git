@@ -25,3 +25,11 @@ but does not manage remote operations, mutations, or a general UI framework.
 The plugin sidebar and its tabs were visually confirmed in Obsidian. Loading,
 missing-repository, and repository-error states are implemented. Real-host
 unload verification remains open.
+
+## 2026-11-28 Mobile update
+
+The repository title and branch/status controls now fit on one line on mobile.
+The redundant bottom action bar was removed; compact stage shortcuts live with
+the Changes rows. The updated plugin was installed directly in the Android
+vault's plugin folder and the full Obsidian app was reloaded. Unload behavior
+and the complete mobile workflow remain unverified.

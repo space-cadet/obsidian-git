@@ -33,3 +33,11 @@ needs it.
 
 The plugin can identify a local repository and report its basic state without
 changing files during a read.
+
+## Packed object status — 2026-11-28
+
+Status reads previously failed when `HEAD` existed only in a packed object:
+the adapter bridge's relevance filter hid `.git/objects/pack` entries from
+Git's metadata walk. Metadata-directory listings now expose pack and index
+files to Git while keeping `.git` excluded from working-tree paths. A regression
+test deletes the loose object and confirms the packed `HEAD` still reads.

@@ -1,18 +1,18 @@
 # Session Cache
 
 *Created: 2026-09-05 23:35:25 IST*
-*Last Updated: 2026-09-30 12:54:30 IST*
+*Last Updated: 2026-11-29 14:32:06 IST*
 
-**Started**: 2026-09-30 09:09 IST
-**Focus Task**: T4: Changes tree and integration staging refresh
-**Session File**: `sessions/2026-09-30-day.md`
-**Status**: 🔄 Active: 9, Paused: 0, Completed: 5
+**Started**: 2026-11-28 (IST; start time not recorded)
+**Focus Task**: T3/T4/T10/T14/T15 Changes scan performance and mobile Git Sync follow-up
+**Session File**: `sessions/2026-11-28-afternoon.md`
+**Status**: 🔄 Active: 13, Paused: 0, Completed: 5
 
 ## Overview
 
-- Active: 9 | Paused: 0 | Completed: 5
-- Last Session: 2026-09-18
-- Current Period: night
+- Active: 13 | Paused: 0 | Completed: 5
+- Last Session: 2026-10-31
+- Current Period: afternoon
 
 ## Active Tasks
 
@@ -30,11 +30,136 @@ Build the new visual shell first so every later component has a stable visual an
 **Progress**:
 Build the Settings panel immediately after the shell with only the configuration needed by the working plugin.
 
+### T4: Changes Panel
+**Status:** 🔄 **IN PROGRESS**
+**Last Active:** 2026-11-28 18:52 IST
+**Context**: Initial scan improved to 10.4 seconds on Android; explicit refresh remains around 26.8 seconds. Focused repository-scoped scan/state redesign is next.
+
+### T14: META — Code Quality, Review, and Modularity
+**Status:** 🔄 **IN PROGRESS**
+**Priority:** MEDIUM
+**Started:** 2026-10-05
+**Last Active:** 2026-10-31 15:26 IST
+**Context**: Cross-cutting code review and modularity. Extract history state
+with T16c; make Changes/refresh extractions only where repository-scoped
+features need them.
+**Critical Files**: `src/main.ts`, `src/GitSyncView.ts`,
+`memory-bank/implementation-details/code-quality-modularity.md`
+**Progress**:
+1. ✅ Created the module map and two component diagrams for the first extraction pass.
+2. ✅ Registered T14 and recorded source/build evidence.
+3. ✅ Extracted selected paths and range anchors to `src/ChangeSelection.ts`; the
+   view retains DOM handling and repository refresh/staging operations.
+4. ✅ Review refresh and staging ownership; align future extraction work with
+   T16/T17 feature seams.
+5. 🔄 Move history state with T16c and keep the module map current.
+
+### T15: App-Wide Test Coverage
+**Status:** 🔄 **IN PROGRESS**
+**Priority:** HIGH
+**Started:** 2026-10-31
+**Last Active:** 2026-10-31 15:26 IST
+**Context**: Initial Node tests cover Changes selection/snapshot state and
+repository registry migration; broader Git workflows remain open. CI runs
+`pnpm test` before artifact checks.
+**Critical Files**: `package.json`, `tests/`,
+`memory-bank/implementation-details/app-wide-test-coverage.md`
+**Progress**:
+1. ✅ Added eight helper tests for selection and Changes snapshot state.
+2. ✅ Added eight registry/migration tests and configured the CI test gate.
+3. 🔄 Add isolated local-Git, remote/provider, and plugin workflow coverage.
+
+### T16: Core Mobile Multi-Repository Git Interface
+**Status:** 🔄 **IN PROGRESS**
+**Priority:** HIGH
+**Started:** 2026-10-31
+**Last Active:** 2026-10-31 15:26 IST
+**Context**: Source now has repo selector/add/open/init/clone, per-repository
+settings and credentials, local branches/index restore, captured operation
+contexts, and isolated local Git/provider operations. Desktop install/reload
+and UI smoke passed; Settings now labels the vault root consistently with the
+sidebar. Full multi-repository workflow, named remotes/upstreams, merge recovery,
+and Android/iOS acceptance remain open.
+**Critical Files**: `src/pluginData.ts`, `src/main.ts`,
+`memory-bank/implementation-details/multi-repository-architecture.md`
+**Progress**:
+1. ✅ Persist registry and selected ID; normalize vault-relative roots.
+2. ✅ Add repository controls, clone flow, and captured operation contexts.
+3. 🔄 Implement named remotes/upstreams and merge/conflict recovery; record host acceptance.
+
+### T17: Secondary Mobile Git Features
+**Status:** 🔄 **IN PROGRESS**
+**Priority:** LOW
+**Started:** 2026-10-31
+**Last Active:** 2026-10-31 15:21 IST
+**Context**: Local branch list/create/switch and selected restore from index
+have source implementations and focused tests; the branch manager rendered in
+desktop Obsidian. Tags, branch rename/delete/tracking, commit restore, and full
+desktop/mobile workflow acceptance remain open.
+**Critical Files**: `src/repository.ts`, `src/remote.ts`, `src/GitSyncView.ts`
+**Progress**:
+1. ✅ Feature split and shared ownership/test approach recorded.
+2. ✅ Add local branch and index-restore flows with repository-scoped tests.
+3. 🔄 Add tag workflows and remaining branch/restore behavior; record host acceptance.
+
 ## Next Session Focus
 
-1. T4: Verify the folder tree visually on installed desktop and mobile hosts; finish the planned revert refinement.
-2. T5: Add Log clear/export if still required.
-3. T10: Capture controlled large-vault timings and platform-specific acceptance.
+1. T4/T3/T14: Plan and build repository-scoped Changes state, startup reconciliation, and path-scoped updates with a full-scan fallback.
+2. T15/T10: Verify hidden/deleted/ignored paths, closed-app changes, staging, repository switches, and performance on larger repositories.
+
+1. T16d/e: Add named remote/upstream configuration and merge/conflict recovery with focused tests.
+2. T17: Add tags, branch rename/delete/tracking, and restore from selected commits.
+3. T16c/T14: Extract repository-scoped commit-history loading and state.
+4. T10: Complete desktop multi-repository workflow acceptance in a safe vault,
+   then record Android and iOS acceptance separately.
+
+## 2026-10-31 Session Update
+
+- T14: Extracted selected-path and range-anchor state into `ChangeSelection.ts`.
+  `GitSyncView` still owns DOM events, repository refresh, and staging actions.
+- `pnpm build` passed. `git diff --check` passed for the complete source and
+  Memory Bank change set. No tests or installed Obsidian checks were run.
+- Next: review async refresh-generation and staging-mutation ownership before
+  choosing another extraction seam.
+
+## 2026-10-31 T14/T15 Session Update — 14:07 IST
+
+- T14: Extracted pure Changes snapshot updates into `ChangeListState.ts` and
+  completed the source-level ownership review of `GitSyncView`. Documented the
+  phased plan, beginning with commit-history state/loading.
+- T15: Added the initial Node test harness and eight tests for selection and
+  Changes snapshot state. `pnpm test` passed with the production build; CI still
+  runs only the build.
+- Installed Obsidian desktop/mobile acceptance remains unverified. Next work is
+  the T14 controller contract and T15 plugin-data/local-repository coverage.
+
+## 2026-10-31 T16a/T14/T15 Session Update — 14:38 IST
+
+- T16a: Added schema-v2 registry persistence, schema-v1 and flat-settings
+  migration, selected repository projection, and vault-relative root checks.
+- T15: Added eight registry/migration tests; all 16 tests and the production
+  build passed. The CI workflow is configured to run `pnpm test` before artifact checks.
+- T14: Scheduled history extraction with T16c; Changes/refresh extractions will
+  follow repository-scoped feature needs. T17 tests will be added with its
+  branch/tag/restore features.
+- Registry UI, operation-context capture, local Git workflow tests, and
+  installed desktop/mobile acceptance remain open.
+
+## 2026-10-31 T16/T17 Implementation Update — 15:06 IST
+
+- T16 source now includes repository selection, add/open/initialize, clone,
+  per-repository settings and credentials, local Git isolation, captured remote
+  and provider targets, and nested-root safeguards.
+- T17 source includes local branch list/create/switch and confirmed restore from
+  the index. Tag management, branch rename/delete/tracking, and restore from a
+  chosen commit remain open.
+- T15 now has 25 tests. `pnpm test` passed the full suite and production build;
+  the suite covers local repository isolation, provider IDs, branches, index
+  restore, packed refs, mutation locking, nested boundaries, and path safety.
+- The running Obsidian 1.14.5 host still has the earlier plugin build; the new
+  controls need an install/reload before visual acceptance. Android and iOS
+  acceptance remains unverified. T14 history extraction,
+  networked remote tests, and plugin reload checks also remain open.
 
 ## 2026-09-30 Session Update
 
@@ -256,3 +381,53 @@ Build the Settings panel immediately after the shell with only the configuration
 - Remaining: deleted-file staging, incompatible remote filename cleanup, T4
   revert, T5 clear/export, real cancellation, remote edge cases, and broader
   platform/large-vault acceptance.
+
+## T16 Parallel Planning — 2026-10-31 13:41:41 IST
+
+- [T16](tasks/T16.md): planning recorded; T16a–T16e core features pending; T17a–T17c secondary features pending.
+- Next action: T16a repository management, including registry/context migration and focused tests, coordinated with T14 interfaces and T15 infrastructure.
+- Scope: vault folders; full mobile workflows; no native Git. See [acceptance plan](implementation-details/multi-repository-mobile-verification.md).
+- Registry now includes the existing T15 record and new T16: 12 active, 5 completed. Existing T14 session focus is preserved.
+
+## Feature-Based Plan — 2026-10-31 13:50:23 IST
+
+- T16 core and T17 secondary features supersede the initial T16a–T16j breakdown. See their task tables for current IDs; T14/T15 work is unchanged.
+- Registry: 13 active, 5 completed, 18 total.
+
+## T16/T17 Closeout Scope — 2026-10-31 14:03:15 IST
+
+- Planning complete; implementation pending. Next: T16a repository management.
+- Commit message covers this session's T16/T17 documentation and assessment only. Shared files require selected hunks; other-session T14/T15 source/tests/docs remain excluded. See today's session closeout for the scope handoff.
+
+## 2026-11-28 Session Update — 17:13 IST
+
+- T1/T4: Reworked the mobile header and Changes action placement; added
+  per-file/folder Stage/Unstage shortcuts and removed the fixed bottom bar.
+- T3: Fixed status reads for packed HEAD objects and added a regression test.
+- T5: Bulk operations now create one Activity summary instead of per-file
+  entries.
+- T6: Added bounded persistent commit metadata/details caching and reduced the
+  page size to 30. The user still sees Remote history reload on each visit; the
+  cause is unresolved.
+- T12/T39b: Added `git.diff`, `git.diff_stat`, `git.unstage`, and confirmed
+  `git.restore`. Other requested Git tools and note-aware workflows remain.
+- T14/T15: Added `GitDiff` and `CommitHistoryCache`; 59 tests and production
+  build passed. The history-controller extraction remains open.
+- T10/T16: Installed plugin files directly into the Android vault plugin
+  folder and reloaded the full Obsidian app. This is install/reload smoke only;
+  full Android workflow and iOS acceptance remain open.
+- T9: GitHub's public API rate limit blocked the updater check; direct install
+  bypassed it. DeepSeek's intermittent TypeError also remains unexplained after
+  scoped Chat Lab Git calls succeeded.
+
+## 2026-11-29 14:32 IST — Scanner correctness and refresh rewrite
+
+- User authorized scanner fixes, ADB installation, the refresh subsystem rewrite, and this Memory Bank closeout.
+- Fixed all four reproduced ignore/discovery bugs. Added DirectoryMetadata to retain fresh native metadata with public fallback, reducing separate Android stat calls from 2,831 to two or three.
+- Added RepositoryChangesStore; main.ts owns stores and events, and GitSyncView subscribes. Full/path/verification operations, request merging, stale-result rejection, background timing, metadata invalidation and partial-stage commit reconciliation now have focused tests.
+- Final validation: 106 tests, TypeScript checking, production build and git diff --check pass.
+- Final Android build installed and checksum verified. Startup 3.365 s; final warmed manual calls approximately 3.3 s each, with an earlier 4.8 s run; single-file refresh 0.66 s. Ten changed files, no error or lingering checking banner.
+- Larger-repository scaling, closed-app/external-edit device scenarios, full multi-repository acceptance and iOS remain open. Commit-history extraction remains separate.
+- Source and records remain uncommitted; no push or version bump. Preserve `.codex-attachments/` outside commit scope.
+
+Current session: [2026-11-29 morning](sessions/2026-11-29-morning.md). Current focus: T4/T3/T14/T15/T10. The earlier plan to build repository-scoped Changes state is implemented; next work is broader acceptance and scaling.

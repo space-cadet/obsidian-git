@@ -2,13 +2,17 @@
 	display: flex;
 	flex-direction: column;
 	height: 100%;
+	min-height: 0;
+	padding: 0;
 	overflow: hidden;
+	container-type: inline-size;
 }
 
 .git-sync-topbar {
 	display: flex;
 	align-items: stretch;
-	min-height: 50px;
+	flex-shrink: 0;
+	min-height: 44px;
 	border-bottom: 1px solid var(--background-modifier-border);
 }
 
@@ -21,6 +25,13 @@
 	width: 32px;
 	height: 32px;
 	padding: 0;
+}
+
+.git-sync-context-action {
+	width: 48px;
+	min-width: 48px;
+	height: 48px;
+	min-height: 48px;
 }
 
 .git-sync-settings-button {
@@ -67,19 +78,94 @@
 .git-sync-repository-context {
 	display: flex;
 	align-items: center;
-	gap: 12px;
+	flex-wrap: wrap;
+	flex-shrink: 0;
+	gap: 4px 8px;
 	min-width: 0;
-	min-height: 70px;
 	padding: 10px 12px;
 	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.git-sync-repository-picker {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	min-width: 0;
+}
+
+.git-sync-repository-select {
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 48px;
+	margin: 0;
+	text-overflow: ellipsis;
+}
+
+.git-sync-add-repository-button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	min-width: 48px;
+	min-height: 48px;
+	height: 48px;
+	gap: 6px;
+	padding: 0 10px;
+	white-space: nowrap;
+}
+
+.git-sync-add-repository-button svg {
+	width: 17px;
+	height: 17px;
+}
+
+.git-sync-clone-form {
+	display: grid;
+	gap: 12px;
+}
+
+.git-sync-clone-form label {
+	display: grid;
+	gap: 6px;
+	min-width: 0;
+}
+
+.git-sync-clone-form input {
+	min-height: 48px;
+	width: 100%;
+}
+
+.git-sync-branch-manager {
+	display: grid;
+	gap: 12px;
+}
+
+.git-sync-branch-manager label {
+	display: grid;
+	gap: 6px;
+}
+
+.git-sync-branch-manager select,
+.git-sync-branch-manager input {
+	min-height: 48px;
+	width: 100%;
+}
+
+.git-sync-branch-manager-status {
+	min-height: 24px;
+}
+
+.git-sync-branch-manager-status.is-error {
+	color: var(--text-error);
 }
 
 .git-sync-branch-context {
 	display: flex;
 	align-items: center;
-	gap: 7px;
+	gap: 8px;
 	min-width: 0;
-	flex: 1 1 52%;
+	flex: 1 1 100%;
 }
 
 .git-sync-branch-icon {
@@ -106,10 +192,10 @@
 	align-items: flex-start;
 	gap: 7px;
 	min-width: 0;
-	flex: 0 1 48%;
+	flex: 1 1 100%;
 	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
-	font-weight: 600;
+	font-weight: 400;
 }
 
 .git-sync-comparison-icon {
@@ -407,7 +493,7 @@
 
 .git-sync-change-section-header {
 	display: grid;
-	grid-template-columns: auto auto auto minmax(0, 1fr) auto;
+	grid-template-columns: minmax(0, 1fr) auto 36px auto 36px;
 	align-items: center;
 	gap: 6px;
 	min-width: 0;
@@ -461,11 +547,11 @@
 }
 
 .git-sync-section-title {
-	grid-column: 1 / -1;
+	grid-column: auto;
 	min-width: 0;
 	font-size: var(--font-ui-small);
 	font-weight: 700;
-	letter-spacing: 0.04em;
+	letter-spacing: normal;
 	overflow-wrap: anywhere;
 }
 
@@ -525,7 +611,7 @@
 
 .git-sync-change-toolbar button {
 	flex: 0 1 auto;
-	min-height: 34px;
+	min-height: 44px;
 	padding: 5px 8px;
 	white-space: nowrap;
 }
@@ -534,14 +620,16 @@
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 34px;
-	min-width: 34px;
+	width: 44px;
+	min-width: 44px;
+	min-height: 44px;
 	padding: 0 !important;
 }
 
 .git-sync-selection-action.is-stage-selection-action {
 	width: auto;
 	min-width: 64px;
+	min-height: 44px;
 	gap: 4px;
 	padding: 0 8px !important;
 	font-size: var(--font-ui-smaller);
@@ -744,10 +832,16 @@
 	margin-top: 20px;
 }
 
+.git-sync-confirm-description {
+	white-space: pre-wrap;
+}
+
 .git-sync-bottom-bar {
-	display: flex;
-	gap: 8px;
-	padding: 10px 12px;
+	display: grid;
+	grid-template-columns: repeat(5, minmax(0, 1fr));
+	flex-shrink: 0;
+	gap: 4px;
+	padding: 6px 12px;
 	border-top: 1px solid var(--background-modifier-border);
 	background: var(--background-primary);
 }
@@ -756,9 +850,10 @@
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	flex: 1 1 0;
-	min-width: 0;
-	height: 40px;
+	flex: 1 1 44px;
+	min-width: 44px;
+	min-height: 48px;
+	height: 48px;
 	padding: 0;
 	border-radius: var(--radius-m);
 }
@@ -823,7 +918,7 @@
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	margin: 4px 0 16px;
 	border: 1px solid var(--background-modifier-border);
-	border-radius: 999px;
+	border-radius: var(--radius-m);
 	overflow: hidden;
 	background: var(--background-secondary);
 }
@@ -1211,16 +1306,634 @@
 		left: 24px;
 	}
 
-	.git-sync-commit-time {
-		font-size: 0;
-	}
-
-	.git-sync-commit-time::before {
-		content: "•";
-		font-size: var(--font-ui-smaller);
-	}
-
 	.git-sync-commit-details {
 		margin-left: 36px;
 	}
+}
+
+/* Keep the plugin's controls consistent inside desktop and mobile themes. */
+.git-sync-sidebar button,
+.git-sync-sidebar select {
+	box-sizing: border-box;
+	min-height: 36px;
+	border-radius: var(--radius-s);
+	font-size: var(--font-ui-small);
+	box-shadow: none;
+}
+
+.git-sync-sidebar .git-sync-tab {
+	min-height: 44px;
+	border-radius: 0;
+}
+
+.git-sync-sidebar .git-sync-context-action,
+.git-sync-sidebar .git-sync-settings-button {
+	width: 36px;
+	min-width: 36px;
+	height: 36px;
+	min-height: 36px;
+	background: transparent;
+}
+
+.git-sync-sidebar .git-sync-repository-select,
+.git-sync-sidebar .git-sync-add-repository-button {
+	height: 36px;
+	min-height: 36px;
+}
+
+.git-sync-sidebar .git-sync-branch-icon svg {
+	width: 18px;
+	height: 18px;
+}
+
+.git-sync-branch-name {
+	flex: 1;
+	font-size: var(--font-ui-small);
+}
+
+.git-sync-sidebar .git-sync-bottom-action {
+	width: 100%;
+	min-width: 0;
+	height: 44px;
+	min-height: 44px;
+	background: transparent;
+	color: var(--text-muted);
+}
+
+.git-sync-sidebar button:not(:disabled):hover {
+	background: var(--background-modifier-hover);
+}
+
+.git-sync-sidebar button:focus-visible {
+	outline: 2px solid var(--interactive-accent);
+	outline-offset: -2px;
+}
+
+.git-sync-sidebar button:disabled {
+	opacity: 0.45;
+}
+
+.git-sync-content > .git-sync-state-description {
+	margin-block: 12px;
+	font-size: var(--font-ui-small);
+	line-height: 1.5;
+}
+
+.git-sync-sidebar .git-sync-section-title {
+	font-size: var(--font-ui-small);
+	font-weight: 600;
+}
+
+.git-sync-sidebar .git-sync-stage-all-action {
+	width: auto;
+	padding: 0 6px;
+}
+
+.git-sync-stage-all-action span {
+	display: inline;
+}
+
+.git-sync-commit-row {
+	min-height: 64px;
+	padding-block: 10px;
+}
+
+.git-sync-commit-details {
+	border-radius: var(--radius-s);
+}
+
+.git-sync-commit-meta,
+.git-sync-commit-detail-meta {
+	overflow-wrap: anywhere;
+}
+
+.git-sync-settings h2 { margin-top: 0; }
+.git-sync-settings h3 {
+	margin: 24px 0 8px;
+	font-size: var(--font-ui-medium);
+}
+.git-sync-settings .setting-item {
+	gap: 12px;
+	padding-block: 12px;
+}
+.git-sync-settings .setting-item-control {
+	flex-wrap: wrap;
+	gap: 8px;
+	min-width: 0;
+}
+.git-sync-settings input:not([type="checkbox"]),
+.git-sync-settings select {
+	max-width: 100%;
+	min-height: 36px;
+	border-radius: var(--radius-s);
+}
+.git-sync-clone-form input,
+.git-sync-branch-manager input,
+.git-sync-branch-manager select {
+	box-sizing: border-box;
+	border-radius: var(--radius-s);
+}
+
+@container (max-width: 480px) {
+	.git-sync-sidebar .git-sync-add-repository-button {
+		width: 44px;
+		min-width: 44px;
+		padding: 0;
+	}
+	.git-sync-add-repository-button span { display: none; }
+	.git-sync-sidebar .git-sync-context-action,
+	.git-sync-sidebar .git-sync-settings-button,
+	.git-sync-sidebar .git-sync-section-action,
+	.git-sync-sidebar .git-sync-icon-button,
+	.git-sync-sidebar .git-sync-repository-select,
+	.git-sync-sidebar .git-sync-add-repository-button {
+		min-height: 44px;
+		height: 44px;
+	}
+	.git-sync-sidebar .git-sync-context-action,
+	.git-sync-sidebar .git-sync-settings-button,
+	.git-sync-sidebar .git-sync-section-action,
+	.git-sync-sidebar .git-sync-icon-button {
+		width: 44px;
+		min-width: 44px;
+	}
+	.git-sync-change-section-header {
+		gap: 0;
+		padding-block: 4px;
+		grid-template-columns: minmax(0, 1fr) auto 44px auto 44px;
+	}
+	.git-sync-section-count {
+		min-width: 20px;
+		padding: 2px 4px;
+	}
+	.git-sync-log-entry {
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: 6px 12px;
+		padding-block: 12px;
+	}
+	.git-sync-log-message { grid-column: 1 / -1; }
+	.git-sync-commit-summary .git-sync-commit-meta { flex-wrap: wrap; gap: 4px 8px; }
+
+
+
+	.git-sync-commit-details { margin-left: 12px; }
+}
+
+@media (max-width: 600px) {
+	.git-sync-settings .setting-item {
+		align-items: stretch;
+		flex-direction: column;
+	}
+	.git-sync-settings .setting-item-control { justify-content: flex-start; }
+	.git-sync-settings input:not([type="checkbox"]),
+	.git-sync-settings select { width: 100%; min-height: 44px; }
+}
+
+.git-sync-sidebar .git-sync-commit-row {
+	border-radius: 0;
+	white-space: normal;
+	height: auto;
+}
+
+@container (max-width: 480px) {
+	.git-sync-sidebar .git-sync-source-toggle button,
+	.git-sync-sidebar .git-sync-change-direct-action,
+	.git-sync-sidebar .git-sync-change-menu,
+	.git-sync-sidebar .git-sync-folder-menu,
+	.git-sync-sidebar .git-sync-folder-toggle {
+		min-height: 44px;
+		min-width: 44px;
+	}
+}
+
+/* Quiet disclosure controls: generous hit areas without oversized tiles. */
+.git-sync-sidebar .git-sync-folder-toggle,
+.git-sync-sidebar .git-sync-icon-button,
+.git-sync-sidebar .git-sync-change-menu,
+.git-sync-sidebar .git-sync-section-action,
+.git-sync-sidebar .git-sync-add-repository-button {
+	background: transparent;
+	border: 0;
+	box-shadow: none;
+}
+
+.git-sync-sidebar .git-sync-folder-toggle {
+	flex: 0 0 32px;
+	width: 32px;
+	min-width: 32px;
+	padding: 0;
+	position: relative;
+}
+
+.git-sync-folder-toggle::before {
+	content: "";
+	position: absolute;
+	inset: 0 -6px;
+}
+
+.git-sync-sidebar .git-sync-folder-toggle svg,
+.git-sync-sidebar .git-sync-icon-button svg,
+.git-sync-sidebar .git-sync-commit-chevron svg {
+	width: 14px;
+	height: 14px;
+	stroke-width: 1.75;
+}
+
+.git-sync-sidebar .git-sync-folder-row {
+	gap: 6px;
+	min-height: 48px;
+	padding-block: 0;
+}
+
+.git-sync-change-tree-children {
+	margin-left: 12px;
+	padding-left: 8px;
+}
+
+.git-sync-repository-context { padding-block: 4px; gap: 0; }
+.git-sync-sidebar .git-sync-repository-select {
+	background-color: transparent;
+	border: 0;
+	padding-left: 4px;
+	font-weight: 600;
+}
+.git-sync-branch-context { gap: 8px; }
+.git-sync-sidebar .git-sync-branch-button {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	max-width: 45%;
+	padding: 0 4px;
+	background: transparent;
+	border: 0;
+	flex: 0 1 auto;
+}
+.git-sync-branch-name { font-weight: 400; }
+.git-sync-comparison-status {
+	flex: 1 1 0;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 4px;
+}
+.git-sync-comparison-icon svg { width: 14px; height: 14px; }
+.git-sync-comparison-text { font-size: var(--font-ui-smaller); }
+.git-sync-section-count,
+.git-sync-folder-count {
+	background: transparent;
+	font-weight: 400;
+	min-width: 0;
+	padding-inline: 4px;
+}
+.git-sync-section-empty-summary {
+	grid-column: 3 / -1;
+	justify-self: end;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+}
+.git-sync-change-section.is-empty .git-sync-change-section-header { min-height: 40px; }
+.git-sync-sidebar .git-sync-stage-all-action { width: auto; min-width: 0; }
+.git-sync-sidebar .git-sync-stage-all-action svg { width: 14px; height: 14px; }
+.git-sync-sidebar .git-sync-commit-row {
+	background: transparent;
+	gap: 8px;
+	align-items: flex-start;
+}
+.git-sync-commit-marker {
+	flex-basis: 8px;
+	width: 8px;
+	height: 8px;
+	border-width: 2px;
+	margin-top: 6px;
+}
+.git-sync-commit-item:not(:last-child)::before { left: 15px; top: 24px; width: 1px; }
+.git-sync-commit-message {
+	white-space: normal;
+	overflow-wrap: anywhere;
+	font-weight: 500;
+	line-height: 1.4;
+}
+.git-sync-commit-author {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	flex: 1 1 auto;
+}
+.git-sync-sidebar .git-sync-commit-meta {
+	flex-wrap: nowrap;
+	gap: 6px;
+	font-weight: 400;
+}
+.git-sync-commit-oid { padding: 0; background: transparent; }
+.git-sync-commit-chevron { margin-top: 4px; }
+.git-sync-commit-time { margin: 0; }
+.git-sync-sidebar .git-sync-source-toggle button { border-radius: 0; }
+.git-sync-sidebar .git-sync-source-toggle button.is-active:hover {
+	background: var(--interactive-accent);
+}
+.git-sync-log-entry:nth-child(even) { background: transparent; }
+.git-sync-log-message { font-size: var(--font-ui-small); line-height: 1.5; }
+.git-sync-log-level { background: transparent; font-weight: 500; padding: 0; }
+
+@container (max-width: 480px) {
+	.git-sync-sidebar .git-sync-branch-button { min-height: 44px; }
+	.git-sync-sidebar .git-sync-folder-toggle { min-width: 32px; }
+	.git-sync-commit-item:not(:last-child)::before { left: 15px; }
+	.git-sync-sidebar .git-sync-stage-all-action { width: auto; min-width: 0; }
+	.git-sync-comparison-icon { display: none; }
+	.git-sync-commit-row { padding-inline: 12px; }
+}
+
+@container (max-width: 480px) {
+	.git-sync-sidebar .git-sync-change-direct-action {
+		width: 44px;
+		padding: 0;
+		background: transparent;
+	}
+	.git-sync-change-direct-action span { display: none; }
+	.git-sync-change-path { order: 1; }
+	.git-sync-change-direct-action { order: 2; }
+	.git-sync-change-menu { order: 3; }
+}
+
+/* Compact desktop rhythm; Obsidian's theme supplies color and typography. */
+body:not(.is-mobile) .git-sync-sidebar {
+	font-size: var(--font-ui-small);
+	--icon-size: 16px;
+	--icon-stroke: 1.75px;
+}
+body:not(.is-mobile) .git-sync-sidebar button,
+body:not(.is-mobile) .git-sync-sidebar select {
+	min-height: 28px;
+	height: auto;
+	border-radius: 6px;
+}
+body:not(.is-mobile) .git-sync-sidebar .git-sync-tab { min-height: 36px; border-radius: 0; }
+body:not(.is-mobile) .git-sync-sidebar .git-sync-context-action,
+body:not(.is-mobile) .git-sync-sidebar .git-sync-icon-button,
+body:not(.is-mobile) .git-sync-sidebar .git-sync-settings-button,
+body:not(.is-mobile) .git-sync-sidebar .git-sync-folder-toggle {
+	width: 28px; min-width: 28px; height: 28px; min-height: 28px;
+}
+body:not(.is-mobile) .git-sync-sidebar .git-sync-repository-select,
+body:not(.is-mobile) .git-sync-sidebar .git-sync-add-repository-button { height: 30px; min-height: 30px; }
+body:not(.is-mobile) .git-sync-sidebar .git-sync-folder-row,
+body:not(.is-mobile) .git-sync-sidebar .git-sync-change-row { min-height: 30px; padding-block: 2px; }
+body:not(.is-mobile) .git-sync-sidebar .git-sync-change-section-header { min-height: 32px; padding-block: 2px; }
+body:not(.is-mobile) .git-sync-sidebar .git-sync-commit-row { min-height: 48px; padding-block: 6px; }
+body:not(.is-mobile) .git-sync-sidebar .git-sync-change-toolbar { gap: 4px; padding-block: 6px; }
+.git-sync-sidebar button { transition: background-color 120ms ease, color 120ms ease; }
+.git-sync-sidebar button:active:not(:disabled) { background: var(--background-modifier-active-hover); }
+.git-sync-sidebar select:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) {
+	.git-sync-sidebar button { transition: none; }
+}
+
+/* Phone layout: one repository line and a content-first change list. */
+.git-sync-bottom-label { display: none; }
+body.is-mobile .git-sync-sidebar { font-size: var(--font-ui-small); }
+body.is-mobile .git-sync-sidebar .git-sync-topbar { min-height: 44px; }
+body.is-mobile .git-sync-sidebar .git-sync-tab { padding: 8px 4px; min-height: 44px; font-size: var(--font-ui-small); }
+body.is-mobile .git-sync-sidebar .git-sync-repository-context {
+ display: flex; flex-wrap: nowrap; gap: 4px; padding: 2px 8px; min-height: 48px;
+}
+body.is-mobile .git-sync-sidebar .git-sync-repository-picker { display: contents; }
+body.is-mobile .git-sync-sidebar .git-sync-repository-select {
+ order: 0; flex: 1 1 100px; width: 0; min-width: 60px; max-width: 38%; padding: 0 16px 0 2px;
+ height: 44px; min-height: 44px; font-size: var(--font-ui-small); font-weight: 600;
+}
+body.is-mobile .git-sync-sidebar .git-sync-branch-context {
+ display: contents;
+}
+body.is-mobile .git-sync-sidebar .git-sync-branch-button {
+ order: 1; flex: 0 1 auto; max-width: 25%; min-height: 44px; padding: 0 4px; gap: 4px;
+}
+body.is-mobile .git-sync-sidebar .git-sync-branch-name { font-size: var(--font-ui-smaller); overflow: hidden; text-overflow: ellipsis; }
+body.is-mobile .git-sync-sidebar .git-sync-branch-icon svg { width: 14px; height: 14px; }
+body.is-mobile .git-sync-sidebar .git-sync-comparison-status { order: 2; flex: 0 0 auto; margin-left: auto; }
+body.is-mobile .git-sync-sidebar .git-sync-comparison-text { display: none; }
+body.is-mobile .git-sync-sidebar .git-sync-comparison-icon { display: inline-flex; }
+body.is-mobile .git-sync-sidebar .git-sync-context-action { order: 3; }
+body.is-mobile .git-sync-sidebar .git-sync-add-repository-button { order: 4; width: 44px; min-width: 44px; padding: 0; }
+body.is-mobile .git-sync-sidebar .git-sync-add-repository-button span { display: none; }
+body.is-mobile .git-sync-sidebar .git-sync-content { padding-inline: 8px; padding-bottom: 8px; }
+body.is-mobile .git-sync-sidebar .git-sync-change-section { margin-inline: -8px; }
+body.is-mobile .git-sync-sidebar .git-sync-change-section-header {
+ display: flex; align-items: center; gap: 4px; padding: 0 8px; min-height: 44px;
+}
+body.is-mobile .git-sync-sidebar .git-sync-section-count { margin-left: 2px; margin-right: auto; }
+body.is-mobile .git-sync-sidebar .git-sync-stage-all-action {
+ width: auto; min-width: 0; min-height: 32px; padding: 0 10px; gap: 4px; font-size: var(--font-ui-smaller);
+}
+body.is-mobile .git-sync-sidebar .git-sync-stage-all-action span { display: inline; }
+body.is-mobile .git-sync-sidebar .git-sync-change,
+body.is-mobile .git-sync-sidebar .git-sync-folder-row {
+ min-height: 48px; padding: 0 8px; gap: 6px; border-bottom: 0;
+ font-size: var(--font-ui-small);
+}
+body.is-mobile .git-sync-sidebar .git-sync-change-direct-action { display: none; }
+body.is-mobile .git-sync-sidebar .git-sync-change-code { flex-basis: 18px; font-size: 12px; }
+body.is-mobile .git-sync-sidebar .git-sync-change-path {
+ order: 1; white-space: normal; overflow-wrap: anywhere; line-height: 1.35;
+ display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+ cursor: pointer;
+}
+body.is-mobile .git-sync-sidebar .git-sync-change-menu { order: 2; width: 38px; min-width: 38px; height: 44px; }
+body.is-mobile .git-sync-sidebar .git-sync-folder-toggle { flex: 0 0 24px; width: 24px; min-width: 24px; height: 44px; }
+body.is-mobile .git-sync-sidebar .git-sync-folder-icon { display: inline-flex; }
+body.is-mobile .git-sync-sidebar .git-sync-folder-name { font-weight: 600; }
+body.is-mobile .git-sync-sidebar .git-sync-folder-count { font-size: var(--font-ui-smaller); }
+body.is-mobile .git-sync-sidebar .git-sync-change-tree-children { margin-left: 12px; padding-left: 4px; }
+body.is-mobile .git-sync-sidebar .git-sync-bottom-bar { gap: 0; padding: 2px 8px; }
+body.is-mobile .git-sync-sidebar .git-sync-bottom-action {
+ display: flex; flex-direction: column; gap: 3px; height: 48px; min-height: 48px;
+ font-size: 11px; line-height: 1; color: var(--text-muted);
+}
+body.is-mobile .git-sync-sidebar .git-sync-bottom-label { display: block; }
+body.is-mobile .git-sync-sidebar .git-sync-bottom-action svg { width: 17px; height: 17px; }
+body.is-mobile .git-sync-sidebar .git-sync-change-path:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
+/* Obsidian already reserves space for its mobile drawer bar. The plugin
+   occupies the remaining height and must not reserve a second bottom inset. */
+body.is-mobile .workspace-leaf-content[data-type="git-sync-sidebar"] {
+ display: flex; flex-direction: column; min-height: 0;
+}
+body.is-mobile .workspace-leaf-content[data-type="git-sync-sidebar"] > .view-content.git-sync-sidebar {
+ flex: 1 1 0; height: auto; min-height: 0; margin: 0; padding: 0;
+}
+body.is-mobile .git-sync-sidebar > .git-sync-bottom-bar {
+ margin: 0; padding-bottom: 2px; flex: 0 0 auto;
+}
+
+/* Repository actions live above the list, following the Source Control layout. */
+.git-sync-top-actions { border-top: 0; border-bottom: 1px solid var(--background-modifier-border); }
+.git-sync-folder-stage { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; background: transparent; box-shadow: none; }
+.git-sync-folder-stage svg { width: 16px; height: 16px; }
+body.is-mobile .git-sync-sidebar .git-sync-top-actions {
+ display: flex; justify-content: flex-end; padding: 0 8px; min-height: 44px; gap: 0;
+}
+body.is-mobile .git-sync-sidebar .git-sync-top-actions .git-sync-bottom-action {
+ flex: 0 0 38px; width: 38px; min-width: 38px; height: 44px; min-height: 44px;
+}
+body.is-mobile .git-sync-sidebar .git-sync-top-actions .git-sync-bottom-action:first-child { display: none; }
+body.is-mobile .git-sync-sidebar .git-sync-top-actions .git-sync-bottom-label { display: none; }
+body.is-mobile .git-sync-sidebar .git-sync-repository-context .git-sync-add-repository-button { display: none; }
+body.is-mobile .git-sync-sidebar .git-sync-repository-select { max-width: 55%; flex: 1 1 auto; }
+body.is-mobile .git-sync-sidebar .git-sync-change-direct-action {
+ display: inline-flex; order: 3; flex: 0 0 38px; width: 38px; min-width: 38px; min-height: 44px;
+ padding: 0; background: transparent; border: 0; box-shadow: none;
+}
+body.is-mobile .git-sync-sidebar .git-sync-change-direct-action span { display: none; }
+body.is-mobile .git-sync-sidebar .git-sync-change-direct-action.is-stage { color: var(--interactive-accent); }
+body.is-mobile .git-sync-sidebar .git-sync-folder-stage { flex: 0 0 38px; width: 38px; min-width: 38px; height: 44px; min-height: 44px; border: 0; }
+body.is-mobile .git-sync-sidebar .git-sync-repository-context .git-sync-top-actions { display: contents; }
+body.is-mobile .git-sync-sidebar .git-sync-top-actions .git-sync-bottom-action { order: 5; }
+body.is-mobile .git-sync-sidebar .git-sync-top-actions .git-sync-bottom-action:nth-child(4) { display: none; }
+body.is-mobile .git-sync-sidebar .git-sync-repository-select { min-width: 44px; max-width: none; flex: 1 1 80px; }
+body.is-mobile .git-sync-sidebar .git-sync-branch-button { max-width: 30%; }
+body.is-mobile .git-sync-sidebar .git-sync-repository-context { gap: 0; padding-inline: 4px; }
+
+/* Mobile commit history: compact source control and a readable timeline. */
+body.is-mobile .git-sync-sidebar .git-sync-commits-header {
+ display: flex; align-items: center; gap: 8px; min-height: 48px;
+ margin: 0; padding-block: 2px; border-bottom: 1px solid var(--background-modifier-border);
+}
+body.is-mobile .git-sync-sidebar .git-sync-commits-header > .git-sync-state-title { display: none; }
+body.is-mobile .git-sync-sidebar .git-sync-commits-count {
+ order: 2; margin-left: auto; font-size: var(--font-ui-smaller); white-space: nowrap;
+}
+body.is-mobile .git-sync-sidebar .git-sync-source-toggle {
+ order: 1; display: flex; flex: 0 0 auto; margin: 0; border: 0;
+ border-radius: 0; background: transparent; overflow: visible;
+}
+body.is-mobile .git-sync-sidebar .git-sync-source-toggle button {
+ min-width: 64px; min-height: 44px; padding: 0 10px;
+ border-radius: 0; border-bottom: 2px solid transparent;
+ color: var(--text-muted); background: transparent; font-weight: 500;
+}
+body.is-mobile .git-sync-sidebar .git-sync-source-toggle button.is-active {
+ color: var(--interactive-accent); border-bottom-color: var(--interactive-accent);
+ background: transparent;
+}
+body.is-mobile .git-sync-sidebar .git-sync-commit-list { margin: 0 -8px; padding-bottom: 8px; }
+body.is-mobile .git-sync-sidebar .git-sync-commit-row {
+ align-items: flex-start; gap: 8px; min-height: 64px; padding: 10px 8px;
+ border-bottom: 0; border-radius: 0; white-space: normal;
+}
+body.is-mobile .git-sync-sidebar .git-sync-commit-row.is-selected { background: var(--background-primary-alt); }
+body.is-mobile .git-sync-sidebar .git-sync-commit-marker {
+ flex: 0 0 8px; width: 8px; height: 8px; border-width: 2px; margin-top: 6px;
+}
+body.is-mobile .git-sync-sidebar .git-sync-commit-item:not(:last-child)::before {
+ left: 11px; top: 23px; bottom: -15px; width: 1px;
+}
+body.is-mobile .git-sync-sidebar .git-sync-commit-message {
+ font-size: var(--font-ui-small); font-weight: 500; line-height: 1.4;
+ display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+ white-space: normal; overflow-wrap: anywhere;
+}
+body.is-mobile .git-sync-sidebar .git-sync-commit-summary .git-sync-commit-meta {
+ flex-wrap: nowrap; gap: 6px; margin-top: 4px; font-size: var(--font-ui-smaller); line-height: 1.4;
+}
+body.is-mobile .git-sync-sidebar .git-sync-commit-oid { flex: 0 0 auto; font-size: 0.95em; color: var(--text-faint); }
+body.is-mobile .git-sync-sidebar .git-sync-commit-author {
+ flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+body.is-mobile .git-sync-sidebar .git-sync-commit-time { flex: 0 0 auto; white-space: nowrap; }
+body.is-mobile .git-sync-sidebar .git-sync-commit-chevron { flex: 0 0 16px; margin-top: 3px; color: var(--text-muted); }
+body.is-mobile .git-sync-sidebar .git-sync-commit-chevron svg { width: 14px; height: 14px; }
+body.is-mobile .git-sync-sidebar .git-sync-commit-details {
+ margin: 0 8px 8px 24px; padding: 10px; border: 1px solid var(--background-modifier-border);
+ border-radius: 6px; background: var(--background-primary-alt); font-size: var(--font-ui-small);
+}
+body.is-mobile .git-sync-sidebar .git-sync-commit-detail-message { font-size: var(--font-ui-small); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+body.is-mobile .git-sync-sidebar .git-sync-commit-detail-meta {
+ display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+ margin-block: 8px; font-size: var(--font-ui-smaller); color: var(--text-muted);
+}
+body.is-mobile .git-sync-sidebar .git-sync-commit-detail-hash {
+ font-size: var(--font-ui-smaller); font-family: var(--font-monospace); overflow-wrap: anywhere;
+ color: var(--text-muted); user-select: text;
+}
+body.is-mobile .git-sync-sidebar .git-sync-commit-files-title { margin-top: 12px; margin-bottom: 4px; font-size: var(--font-ui-smaller); font-weight: 600; }
+body.is-mobile .git-sync-sidebar .git-sync-commit-files { margin: 0; padding: 0; }
+body.is-mobile .git-sync-sidebar .git-sync-commit-files li {
+ display: flex; align-items: baseline; gap: 8px; padding-block: 5px; border: 0; font-size: var(--font-ui-smaller);
+}
+body.is-mobile .git-sync-sidebar .git-sync-commit-file-status { flex: 0 0 14px; background: transparent; padding: 0; }
+body.is-mobile .git-sync-sidebar .git-sync-commit-file-path { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+body.is-mobile .git-sync-sidebar .git-sync-commit-retry { min-height: 44px; margin-top: 8px; }
+body.is-mobile .git-sync-sidebar .git-sync-load-more { min-height: 44px; width: 100%; margin-block: 8px; box-shadow: none; }
+
+/* Keep the original separate Local / Remote switch, with compact typography. */
+body.is-mobile .git-sync-sidebar .git-sync-commits-header {
+ min-height: 36px; padding-block: 4px; border-bottom: 0;
+}
+body.is-mobile .git-sync-sidebar .git-sync-commits-header > .git-sync-state-title {
+ display: block; font-size: var(--font-ui-small); font-weight: 600;
+}
+body.is-mobile .git-sync-sidebar .git-sync-source-toggle {
+ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+ margin: 0 0 8px; border: 1px solid var(--background-modifier-border);
+ border-radius: 6px; background: var(--background-secondary); overflow: hidden;
+}
+body.is-mobile .git-sync-sidebar .git-sync-source-toggle button {
+ min-height: 44px; margin: 0; padding-inline: 12px; border-bottom: 0;
+}
+body.is-mobile .git-sync-sidebar .git-sync-source-toggle button.is-active,
+body.is-mobile .git-sync-sidebar .git-sync-source-toggle button.is-active:hover {
+ background: var(--interactive-accent); color: var(--text-on-accent);
+}
+
+/* Top-docked collapsible commit composer, compact buttons, filter chip, and diff viewer. */
+.git-sync-sidebar .git-sync-commit {
+ margin: 0 0 6px; padding: 6px 0 8px; border-top: 0;
+ border-bottom: 1px solid var(--background-modifier-border);
+}
+.git-sync-sidebar .git-sync-commit.is-collapsed { padding-bottom: 6px; }
+.git-sync-commit-header {
+ display: flex; align-items: center; justify-content: space-between; gap: 6px;
+}
+.git-sync-commit-toggle {
+ display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px;
+ min-height: 28px; height: 28px; background: transparent; box-shadow: none;
+ border: 0; color: var(--text-normal); font-size: var(--font-ui-small); font-weight: 600;
+}
+.git-sync-commit-toggle-icon { display: inline-flex; color: var(--text-muted); }
+.git-sync-commit-toggle-icon svg { width: 14px; height: 14px; }
+.git-sync-sidebar .git-sync-commit textarea { margin-top: 6px; min-height: 48px; }
+.git-sync-commit-button {
+ display: inline-flex; align-items: center; gap: 5px;
+ min-height: 28px; height: 28px; padding: 0 10px; font-size: var(--font-ui-smaller);
+}
+.git-sync-commit-count {
+ padding: 1px 5px; border-radius: 999px; font-size: 11px;
+ background: rgba(255, 255, 255, 0.22);
+}
+body.is-mobile .git-sync-sidebar .git-sync-commit-button { min-height: 30px; height: 30px; padding: 0 10px; }
+body.is-mobile .git-sync-sidebar .git-sync-stage-all-action { min-height: 28px; height: 28px; padding: 0 8px; font-size: 12px; }
+body.is-mobile .git-sync-sidebar .git-sync-change-section-header { min-height: 38px; }
+body.is-mobile .git-sync-sidebar .git-sync-change,
+body.is-mobile .git-sync-sidebar .git-sync-folder-row { min-height: 40px; }
+body.is-mobile .git-sync-sidebar .git-sync-change-menu,
+body.is-mobile .git-sync-sidebar .git-sync-change-direct-action,
+body.is-mobile .git-sync-sidebar .git-sync-folder-stage,
+body.is-mobile .git-sync-sidebar .git-sync-top-actions .git-sync-bottom-action {
+ flex: 0 0 32px; width: 32px; min-width: 32px; height: 32px; min-height: 32px;
+}
+body.is-mobile .git-sync-sidebar .git-sync-selection-action { min-height: 30px; height: 30px; padding: 0 8px; font-size: 12px; }
+.git-sync-filter-chip {
+ display: inline-flex; align-items: center; gap: 4px; min-height: 24px; height: 24px;
+ padding: 0 8px; border-radius: 999px; font-size: var(--font-ui-smaller);
+ color: var(--interactive-accent); background: var(--background-modifier-hover);
+}
+.git-sync-filter-chip-close svg { width: 12px; height: 12px; }
+.git-sync-diff-viewer {
+ max-height: 60vh; overflow: auto; padding: 10px; border-radius: 6px;
+ background: var(--background-secondary); font-family: var(--font-monospace);
+ font-size: var(--font-ui-smaller); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.git-sync-checking-banner {
+ font-size: var(--font-ui-smaller); color: var(--text-muted);
+ padding: 2px 0 6px; margin: 0;
 }

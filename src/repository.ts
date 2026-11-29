@@ -1,6 +1,11 @@
+import { cachedCommitHistory, cacheCommitHistory, cachedCommitDetails, cacheCommitDetails } from "./CommitHistoryCache";
 import { DataAdapter, Stat } from "obsidian";
 import { Buffer } from "buffer";
 import * as git from "isomorphic-git";
+import { normalizeRepositoryFilePath, normalizeRepositoryRoot } from "./repositoryPaths";
+import { repositoryMutationCoordinator } from "./RepositoryMutationCoordinator";
+import { getStatusHashCache, flushStatusCache, invalidateStatusHashCache } from "./RepositoryStatusCache";
+import { readFastStatusMatrix } from "./FastStatusScanner";
 
 const browserGlobal = globalThis as typeof globalThis & { Buffer?: typeof Buffer };
 browserGlobal.Buffer ??= Buffer;
@@ -52,11 +57,35 @@ export interface RemoteCommitHistory {
 }
 
 export function validateRepositoryPath(value: string): string | null {
-	const path = value.trim();
-	if (!path) return "Enter a repository path.";
-	if (path.startsWith("/")) return "Use a vault-relative repository path.";
-	if (path.split("/").indexOf("..") !== -1) return "Repository paths cannot leave the vault.";
-	return null;
+	if (!value.trim()) return "Enter a repository path.";
+	try {
+		normalizeRepositoryRoot(value);
+		return null;
+	} catch (error) {
+		return error instanceof Error ? error.message : "Repository root must stay inside the open vault.";
+	}
+}
+
+export async function initializeRepository(
+	adapter: DataAdapter,
+	repositoryPath: string,
+	defaultBranch = "main",
+): Promise<void> {
+	return repositoryMutationCoordinator.run(repositoryPath, async () => {
+		const validation = validateRepositoryPath(repositoryPath);
+		if (validation) throw new Error(validation);
+		const dir = normalizedRepositoryPath(repositoryPath);
+		const gitEntryPath = pathInRepository(dir, ".git");
+		if (await adapter.exists(gitEntryPath)) {
+			throw new Error(`Git metadata already exists at "${dir}".`);
+		}
+		invalidateRepositorySnapshot(dir);
+		try {
+			await git.init({ fs: new ObsidianGitFs(adapter, dir), dir, defaultBranch });
+		} finally {
+			invalidateRepositorySnapshot(dir);
+		}
+	});
 }
 
 export async function inspectLocalRepository(
@@ -71,21 +100,18 @@ export async function inspectLocalRepository(
 			return { kind: "missing", repositoryPath: path };
 		}
 
-		const head = (await adapter.read(headPath)).trim();
-		if (head.startsWith("ref: ")) {
-			const ref = head.slice("ref: ".length);
-			const branch = ref.replace("refs/heads/", "");
-			const refPath = pathInRepository(path, `.git/${ref}`);
-			const commit = (await adapter.exists(refPath))
-				? (await adapter.read(refPath)).trim()
-				: null;
-			return { kind: "ready", repositoryPath: path, branch, head: commit };
+		const fs = new ObsidianGitFs(adapter, path);
+		const branch = await git.currentBranch({ fs, dir: path, fullname: false });
+		let head: string | null = null;
+		try {
+			head = await git.resolveRef({ fs, dir: path, ref: "HEAD" });
+		} catch {
+			// An initialized repository may not have a commit yet.
 		}
-
 		return {
 			kind: "ready",
 			repositoryPath: path,
-			branch: "Detached HEAD",
+			branch: branch ?? "Detached HEAD",
 			head,
 		};
 	} catch (error) {
@@ -97,12 +123,66 @@ export async function inspectLocalRepository(
 	}
 }
 
+export async function listLocalBranches(adapter: DataAdapter, repositoryPath: string): Promise<string[]> {
+	const dir = normalizedRepositoryPath(repositoryPath);
+	return git.listBranches({ fs: new ObsidianGitFs(adapter, dir), dir });
+}
+
+export async function switchLocalBranch(
+	adapter: DataAdapter,
+	repositoryPath: string,
+	branchName: string,
+): Promise<void> {
+	return repositoryMutationCoordinator.run(repositoryPath, async () => {
+		const branch = branchName.trim();
+		const branches = await listLocalBranches(adapter, repositoryPath);
+		if (branches.indexOf(branch) === -1) throw new Error(`Local branch "${branch}" does not exist.`);
+		const dir = normalizedRepositoryPath(repositoryPath);
+		const fs = new ObsidianGitFs(adapter, dir);
+		if (await git.currentBranch({ fs, dir, fullname: false }) === branch) return;
+		const changes = await readChanges(adapter, repositoryPath);
+		if (changes.length > 0) throw new Error("Commit or discard local changes before switching branches.");
+		invalidateRepositorySnapshot(repositoryPath);
+		try {
+			await git.checkout({ fs, dir, ref: branch });
+		} finally {
+			invalidateRepositorySnapshot(repositoryPath);
+		}
+	});
+}
+
+export async function createAndSwitchLocalBranch(
+	adapter: DataAdapter,
+	repositoryPath: string,
+	branchName: string,
+): Promise<void> {
+	return repositoryMutationCoordinator.run(repositoryPath, async () => {
+		const branch = branchName.trim();
+		if (!branch) throw new Error("Enter a branch name.");
+		const changes = await readChanges(adapter, repositoryPath);
+		if (changes.length > 0) throw new Error("Commit or discard local changes before creating a branch.");
+		invalidateRepositorySnapshot(repositoryPath);
+		try {
+			await git.branch({
+				fs: new ObsidianGitFs(adapter, normalizedRepositoryPath(repositoryPath)),
+				dir: normalizedRepositoryPath(repositoryPath),
+				ref: branch,
+				checkout: true,
+			});
+		} finally {
+			invalidateRepositorySnapshot(repositoryPath);
+		}
+	});
+}
+
 export async function readChanges(
 	adapter: DataAdapter,
 	repositoryPath: string,
 	filepaths?: string[],
+	onMetrics?: (metrics: RepositoryScanMetrics) => void,
+	options?: { forceVerify?: boolean; loadedStats?: ReadonlyMap<string, Stat> },
 ): Promise<ChangedFile[]> {
-	const matrix = await readStatusMatrix(adapter, repositoryPath, filepaths);
+	const matrix = await readStatusMatrix(adapter, repositoryPath, filepaths, onMetrics, options?.forceVerify, options?.loadedStats);
 	return matrix
 		.filter(([, head, workdir, stage]) => head !== workdir || head !== stage)
 		.map(([path, head, workdir, stage]) => ({
@@ -112,22 +192,142 @@ export async function readChanges(
 		}));
 }
 
+export async function assertNoNestedRepositoryPaths(
+	adapter: DataAdapter,
+	repositoryPath: string,
+	paths: string[],
+): Promise<void> {
+	const root = normalizedRepositoryPath(repositoryPath);
+	const checked = new Set<string>();
+	for (const path of paths) {
+		const safePath = normalizeRepositoryFilePath(path);
+		const segments = safePath.split("/");
+		for (let length = 1; length <= segments.length; length += 1) {
+			const relative = segments.slice(0, length).join("/");
+			const candidate = pathInRepository(root, relative);
+			if (checked.has(candidate)) continue;
+			checked.add(candidate);
+			if (candidate !== root && await adapter.exists(`${candidate}/.git`)) {
+				throw new Error(`Operation blocked because "${candidate}" contains a nested Git repository. Remove or move that repository before continuing.`);
+			}
+		}
+	}
+}
+
+export interface RepositoryScanMetrics {
+	directoryLists: number;
+	statCalls: number;
+	indexStatCalls: number;
+	nestedRepositoryChecks: number;
+	worktreeFileReads: number;
+	worktreeBytesRead: number;
+	hashCacheHits: number;
+	cachePersistenceFailed: boolean;
+}
+
 type StatusMatrixRow = [string, 0 | 1, 0 | 1 | 2, 0 | 1 | 2 | 3];
 
 async function readStatusMatrix(
 	adapter: DataAdapter,
 	repositoryPath: string,
 	filepaths?: string[],
+	onMetrics?: (metrics: RepositoryScanMetrics) => void,
+	forceVerify = false,
+	loadedStats?: ReadonlyMap<string, Stat>,
 ): Promise<StatusMatrixRow[]> {
-	const fs = new ObsidianGitFs(adapter);
 	const dir = normalizedRepositoryPath(repositoryPath);
-	return git.statusMatrix({
-		fs,
-		dir,
-		refresh: false,
-		ignored: false,
-		...(filepaths ? { filepaths } : {}),
+	const paths = filepaths ? filepaths.map(normalizeRepositoryRoot) : ["."];
+	const fs = new ObsidianGitFs(adapter, dir, { filepaths: paths, loadedStats: forceVerify ? undefined : loadedStats });
+	try {
+		if (paths.length === 0) return [];
+		const fast = await readFastStatusMatrix(
+			adapter,
+			dir,
+			fs,
+			fs.scanMetrics,
+			paths,
+			forceVerify,
+			forceVerify ? undefined : loadedStats,
+		);
+		if (fast !== null) return fast;
+		return await readCachedStatusMatrix(adapter, dir, fs, paths, forceVerify);
+	} finally {
+		fs.scanMetrics.cachePersistenceFailed = !flushStatusCache(adapter);
+		onMetrics?.({ ...fs.scanMetrics });
+	}
+}
+
+
+/** Same HEAD/workdir/index status mapping as statusMatrix, with public walker APIs. */
+async function readCachedStatusMatrix(adapter: DataAdapter, dir: string, fs: ObsidianGitFs, paths: string[], forceVerify: boolean): Promise<StatusMatrixRow[]> {
+	const hashes = getStatusHashCache(adapter, dir);
+	const startedAt = Date.now();
+	let config: Uint8Array | string;
+	try { config = await fs.promises.readFile(pathInRepository(dir, ".git/config")); }
+	catch (error) { if (!isMissingPathError(error)) throw error; config = ""; }
+	// Git configuration controls content normalization (notably core.autocrlf).
+	hashes.setSignature((await git.hashBlob({ object: config })).oid);
+	// The walker calls readdir before its map callback. Prune ignored folders
+	// there, but retain any folder containing HEAD or index entries.
+	const cache = {};
+	const tracked = new Set(await git.listFiles({ fs, dir, cache }));
+	try { for (const path of await git.listFiles({ fs, dir, ref: "HEAD", cache })) tracked.add(path); }
+	catch (error) {
+		if (!error || typeof error !== "object" || !("code" in error) ||
+			["NotFoundError", "NoCommitError"].indexOf(String(error.code)) === -1) throw error;
+	}
+	const trackedDirectories = new Set<string>(["."]);
+	for (const path of tracked) {
+		const parts = path.split("/");
+		for (let i = 1; i < parts.length; i++) trackedDirectories.add(parts.slice(0, i).join("/"));
+	}
+	fs.skipIgnoredEntry = async (path, directory) => {
+		const relative = dir === "." ? path : path === dir ? "." : path.slice(dir.length + 1);
+		return !(directory ? trackedDirectories.has(relative) : tracked.has(relative)) &&
+			await git.isIgnored({ fs, dir, filepath: directory ? `${relative}/` : relative });
+	};
+	const rows = await git.walk({
+		fs, dir, cache, trees: [git.TREE({ ref: "HEAD" }), git.WORKDIR({ refresh: false }), git.STAGE()],
+		map: async (path, [head, workdir, stage]) => {
+			if (!paths.some((base) => base === "." || path === "." || base === path || base.startsWith(`${path}/`) || path.startsWith(`${base}/`))) return null;
+			if (!head && !stage && workdir && await git.isIgnored({ fs, dir, filepath: path })) return null;
+			const [headType, workdirType, stageType] = await Promise.all([head?.type(), workdir?.type(), stage?.type()]);
+			const isBlob = [headType, workdirType, stageType].some((type) => type === "blob");
+			if ((headType === "tree" || headType === "special") && !isBlob) return;
+			if (headType === "commit") return null;
+			if ((workdirType === "tree" || workdirType === "special") && !isBlob) return;
+			if (stageType === "commit") return null;
+			if ((stageType === "tree" || stageType === "special") && !isBlob) return;
+			const headOid = headType === "blob" ? await head!.oid() : undefined;
+			const stageOid = stageType === "blob" ? await stage!.oid() : undefined;
+			let workdirOid: string | undefined;
+			if (headType !== "blob" && stageType !== "blob" && workdirType === "blob") workdirOid = "42";
+			else if (workdirType === "blob") {
+				const value = await fs.worktreeStat(path);
+				const before = value ? { ...value } : null;
+				workdirOid = before && !forceVerify ? hashes.get(path, before, startedAt) : undefined;
+				if (workdirOid) fs.scanMetrics.hashCacheHits++;
+				else {
+					const revision = hashes.revision;
+					// A changed fingerprint or explicit vault event must bypass Git's
+					// second-resolution index shortcut, including same-size edits.
+					if (forceVerify || hashes.needsHash(path)) {
+						const content = await workdir!.content();
+						workdirOid = content ? (await git.hashBlob({ object: content })).oid : undefined;
+					} else workdirOid = await workdir!.oid();
+					// Cache only hashes verified by an actual content read. Files
+					// already using Git's index shortcut need no extra cache work.
+					if (before && workdirOid && fs.wasWorktreeRead(path)) {
+						const after = await fs.worktreeStat(path, true);
+						hashes.put(path, before, after, workdirOid, revision, startedAt);
+					}
+				}
+			}
+			const entry = [undefined, headOid, workdirOid, stageOid];
+			return [path, ...entry.slice(1).map((oid) => entry.indexOf(oid))] as StatusMatrixRow;
+		},
 	});
+	return rows as StatusMatrixRow[];
 }
 
 export interface RepositorySnapshot {
@@ -210,71 +410,114 @@ export async function readRepositorySnapshot(
 }
 
 export async function stageFile(adapter: DataAdapter, repositoryPath: string, path: string | string[]): Promise<void> {
-	invalidateRepositorySnapshot(repositoryPath);
-	try {
-		const fs = new ObsidianGitFs(adapter);
-		const dir = normalizedRepositoryPath(repositoryPath);
-		const paths = Array.isArray(path) ? path : [path];
-		const present: string[] = [];
-		const missing: string[] = [];
-		for (const candidate of paths) {
-			if (await adapter.exists(pathInRepository(repositoryPath, candidate))) present.push(candidate);
-			else missing.push(candidate);
-		}
-		if (present.length > 0) await git.add({ fs, dir, filepath: present });
-		for (const candidate of missing) {
-			await git.remove({ fs, dir, filepath: candidate });
-		}
-	} finally {
+	return repositoryMutationCoordinator.run(repositoryPath, async () => {
 		invalidateRepositorySnapshot(repositoryPath);
-	}
+		try {
+			const dir = normalizedRepositoryPath(repositoryPath);
+			const fs = new ObsidianGitFs(adapter, dir);
+			const paths = (Array.isArray(path) ? path : [path]).map(normalizeRepositoryFilePath);
+			assertPathsDoNotTargetGitMetadata(paths);
+			const present: string[] = [];
+			const missing: string[] = [];
+			for (const candidate of paths) {
+				if (await adapter.exists(pathInRepository(repositoryPath, candidate))) present.push(candidate);
+				else missing.push(candidate);
+			}
+			if (present.length > 0) await git.add({ fs, dir, filepath: present });
+			for (const candidate of missing) {
+				await git.remove({ fs, dir, filepath: candidate });
+			}
+		} finally {
+			invalidateRepositorySnapshot(repositoryPath);
+		}
+	});
 }
 
 export async function unstageFile(adapter: DataAdapter, repositoryPath: string, path: string): Promise<void> {
-	invalidateRepositorySnapshot(repositoryPath);
-	try {
-		await git.resetIndex({ fs: new ObsidianGitFs(adapter), dir: normalizedRepositoryPath(repositoryPath), filepath: path });
-	} finally {
+	return repositoryMutationCoordinator.run(repositoryPath, async () => {
 		invalidateRepositorySnapshot(repositoryPath);
-	}
+		try {
+			const safePath = normalizeRepositoryFilePath(path);
+			assertPathsDoNotTargetGitMetadata([safePath]);
+			const dir = normalizedRepositoryPath(repositoryPath);
+			await git.resetIndex({ fs: new ObsidianGitFs(adapter, dir), dir, filepath: safePath });
+		} finally {
+			invalidateRepositorySnapshot(repositoryPath);
+		}
+	});
 }
 
 export async function unstageFiles(adapter: DataAdapter, repositoryPath: string, paths: string[]): Promise<void> {
-	invalidateRepositorySnapshot(repositoryPath);
-	const fs = new ObsidianGitFs(adapter);
-	const dir = normalizedRepositoryPath(repositoryPath);
-	const cache = {};
-	try {
-		for (const path of paths) {
-			await git.resetIndex({ fs, dir, filepath: path, cache });
-		}
-	} finally {
+	return repositoryMutationCoordinator.run(repositoryPath, async () => {
 		invalidateRepositorySnapshot(repositoryPath);
-	}
+		const dir = normalizedRepositoryPath(repositoryPath);
+		const fs = new ObsidianGitFs(adapter, dir);
+		const cache = {};
+		try {
+			for (const path of paths) {
+				const safePath = normalizeRepositoryFilePath(path);
+				assertPathsDoNotTargetGitMetadata([safePath]);
+				await git.resetIndex({ fs, dir, filepath: safePath, cache });
+			}
+		} finally {
+			invalidateRepositorySnapshot(repositoryPath);
+		}
+	});
+}
+
+export async function restoreFilesFromIndex(
+	adapter: DataAdapter,
+	repositoryPath: string,
+	paths: string[],
+): Promise<void> {
+	return repositoryMutationCoordinator.run(repositoryPath, async () => {
+		const safePaths = paths.map(normalizeRepositoryFilePath);
+		if (safePaths.length === 0) throw new Error("Select at least one file to restore.");
+		assertPathsDoNotTargetGitMetadata(safePaths);
+		invalidateRepositorySnapshot(repositoryPath);
+		try {
+			await git.checkout({
+				fs: new ObsidianGitFs(adapter, normalizedRepositoryPath(repositoryPath)),
+				dir: normalizedRepositoryPath(repositoryPath),
+				filepaths: safePaths,
+				noUpdateHead: true,
+				force: true,
+			});
+		} finally {
+			invalidateRepositorySnapshot(repositoryPath);
+		}
+	});
 }
 
 export async function removeFile(adapter: DataAdapter, repositoryPath: string, path: string): Promise<void> {
-	invalidateRepositorySnapshot(repositoryPath);
-	try {
-		await git.remove({ fs: new ObsidianGitFs(adapter), dir: normalizedRepositoryPath(repositoryPath), filepath: path });
-	} finally {
+	return repositoryMutationCoordinator.run(repositoryPath, async () => {
 		invalidateRepositorySnapshot(repositoryPath);
-	}
+		try {
+			const safePath = normalizeRepositoryFilePath(path);
+			assertPathsDoNotTargetGitMetadata([safePath]);
+			const dir = normalizedRepositoryPath(repositoryPath);
+			await git.remove({ fs: new ObsidianGitFs(adapter, dir), dir, filepath: safePath });
+		} finally {
+			invalidateRepositorySnapshot(repositoryPath);
+		}
+	});
 }
 
 export async function addToGitignore(adapter: DataAdapter, repositoryPath: string, path: string): Promise<void> {
-	invalidateRepositorySnapshot(repositoryPath);
-	const repository = normalizedRepositoryPath(repositoryPath);
-	const gitignorePath = repository === "." ? ".gitignore" : `${repository}/.gitignore`;
-	const current = await adapter.exists(gitignorePath) ? await adapter.read(gitignorePath) : "";
-	const normalizedPath = path.trim().replace(/^\.\/+/, "");
-	if (!normalizedPath) throw new Error("The file path is empty.");
+	return repositoryMutationCoordinator.run(repositoryPath, async () => {
+		invalidateRepositorySnapshot(repositoryPath);
+		const repository = normalizedRepositoryPath(repositoryPath);
+		const gitignorePath = repository === "." ? ".gitignore" : `${repository}/.gitignore`;
+		const current = await adapter.exists(gitignorePath) ? await adapter.read(gitignorePath) : "";
+		const normalizedPath = normalizeRepositoryFilePath(path);
+		assertPathsDoNotTargetGitMetadata([normalizedPath]);
 
-	const lines = current.split(/\r?\n/);
-	if (lines.some((line) => line.trim() === normalizedPath)) return;
-	const prefix = current && !current.endsWith("\n") ? `${current}\n` : current;
-	await adapter.write(gitignorePath, `${prefix}${normalizedPath}\n`);
-	invalidateRepositorySnapshot(repositoryPath);
+		const lines = current.split(/\r?\n/);
+		if (lines.some((line) => line.trim() === normalizedPath)) return;
+		const prefix = current && !current.endsWith("\n") ? `${current}\n` : current;
+		await adapter.write(gitignorePath, `${prefix}${normalizedPath}\n`);
+		invalidateRepositorySnapshot(repositoryPath);
+	});
 }
 
 export async function commitChanges(
@@ -283,17 +526,19 @@ export async function commitChanges(
 	message: string,
 	author: CommitAuthor,
 ): Promise<string> {
-	invalidateRepositorySnapshot(repositoryPath);
-	try {
-		return await git.commit({
-			fs: new ObsidianGitFs(adapter),
-			dir: normalizedRepositoryPath(repositoryPath),
-			message,
-			author,
-		});
-	} finally {
+	return repositoryMutationCoordinator.run(repositoryPath, async () => {
 		invalidateRepositorySnapshot(repositoryPath);
-	}
+		try {
+			return await git.commit({
+				fs: new ObsidianGitFs(adapter, normalizedRepositoryPath(repositoryPath)),
+				dir: normalizedRepositoryPath(repositoryPath),
+				message,
+				author,
+			});
+		} finally {
+			invalidateRepositorySnapshot(repositoryPath);
+		}
+	});
 }
 
 export async function readCommits(
@@ -310,11 +555,13 @@ export async function readCommitChanges(
 	commitOid: string,
 ): Promise<CommitFileChange[]> {
 	const resolvedOid = await resolveCommitOid(adapter, repositoryPath, commitOid);
+	const cachedDetails = cachedCommitDetails(adapter, repositoryPath, resolvedOid);
+	if (cachedDetails) return cachedDetails;
 	let result: Awaited<ReturnType<typeof git.log>>;
 	try {
 		result = await git.log({
-			fs: new ObsidianGitFs(adapter),
-			dir: normalizedRepositoryPath(repositoryPath),
+				fs: new ObsidianGitFs(adapter, normalizedRepositoryPath(repositoryPath)),
+				dir: normalizedRepositoryPath(repositoryPath),
 			ref: resolvedOid,
 			depth: 1,
 			includeChanges: true,
@@ -324,7 +571,9 @@ export async function readCommitChanges(
 		throw error;
 	}
 
-	return mapCommitChanges(result[0]?.commit.changes);
+	const files = mapCommitChanges(result[0]?.commit.changes);
+	cacheCommitDetails(adapter, repositoryPath, resolvedOid, files);
+	return files;
 }
 
 export async function readRemoteCommits(
@@ -333,8 +582,8 @@ export async function readRemoteCommits(
 	branchName: string,
 	depth = 100,
 ): Promise<RemoteCommitHistory> {
-	const fs = new ObsidianGitFs(adapter);
 	const dir = normalizedRepositoryPath(repositoryPath);
+	const fs = new ObsidianGitFs(adapter, dir);
 	const branch = branchName.trim();
 	if (!branch) return { commits: [], available: false, hasMore: false };
 
@@ -349,7 +598,50 @@ export async function readRemoteCommits(
 	};
 }
 
+const commitHistoryCaches = new WeakMap<DataAdapter, Map<string, Promise<CommitHistory>>>();
+
+function cloneCommitHistory(history: CommitHistory): CommitHistory {
+    return { hasMore: history.hasMore, commits: history.commits.map(commit => ({
+        ...commit, author: { ...commit.author }, committer: { ...commit.committer }, changes: [], changesLoaded: false,
+    })) };
+}
+
 async function readCommitsAtRef(
+	adapter: DataAdapter,
+	repositoryPath: string,
+	ref: string,
+	depth: number,
+): Promise<CommitHistory> {
+    const dir = normalizedRepositoryPath(repositoryPath);
+    const fs = new ObsidianGitFs(adapter, dir);
+    let oid: string;
+    try { oid = await git.resolveRef({ fs, dir, ref }); }
+    catch (error) {
+        if (error && typeof error === "object" && "code" in error && (error.code === "NotFoundError" || error.code === "NoCommitError")) return { commits: [], hasMore: false };
+        throw error;
+    }
+    // Commits are immutable; refs are resolved on every request. Shallow clone
+    // boundaries can change without HEAD moving, so include them in the key.
+    const shallowPath = pathInRepository(dir, ".git/shallow");
+    const shallow = await adapter.exists(shallowPath) ? await adapter.read(shallowPath) : "";
+    const key = JSON.stringify([dir, oid, depth, shallow]);
+    let cache = commitHistoryCaches.get(adapter);
+    if (!cache) { cache = new Map(); commitHistoryCaches.set(adapter, cache); }
+    const saved = cachedCommitHistory(adapter, key);
+    if (saved) {
+        cacheCommitHistory(adapter, key, dir, ref, depth, saved);
+        return cloneCommitHistory(saved);
+    }
+    const cached = cache.get(key);
+    if (cached) { const history = await cached; cacheCommitHistory(adapter, key, dir, ref, depth, history); return cloneCommitHistory(history); }
+    const pending = readUncachedCommitHistory(adapter, dir, oid, depth);
+    cache.set(key, pending);
+    while (cache.size > 12) cache.delete(cache.keys().next().value!);
+    try { const history = await pending; cacheCommitHistory(adapter, key, dir, ref, depth, history); return cloneCommitHistory(history); }
+    catch (error) { if (cache.get(key) === pending) cache.delete(key); throw error; }
+}
+
+async function readUncachedCommitHistory(
 	adapter: DataAdapter,
 	repositoryPath: string,
 	ref: string,
@@ -358,14 +650,15 @@ async function readCommitsAtRef(
 	let result: Awaited<ReturnType<typeof git.log>>;
 	try {
 		result = await git.log({
-			fs: new ObsidianGitFs(adapter),
-			dir: normalizedRepositoryPath(repositoryPath),
+				fs: new ObsidianGitFs(adapter, normalizedRepositoryPath(repositoryPath)),
+				dir: normalizedRepositoryPath(repositoryPath),
 			ref,
 			depth: depth + 1,
 			includeChanges: false,
 		});
 	} catch (error) {
-		if (error && typeof error === "object" && "code" in error && error.code === "NoCommitError") {
+		if (error && typeof error === "object" && "code" in error &&
+			(error.code === "NoCommitError" || error.code === "NotFoundError")) {
 			return { commits: [], hasMore: false };
 		}
 		throw error;
@@ -401,7 +694,7 @@ async function resolveCommitOid(
 	if (oid.length >= 40) return oid;
 	try {
 		return await git.expandOid({
-			fs: new ObsidianGitFs(adapter),
+			fs: new ObsidianGitFs(adapter, normalizedRepositoryPath(repositoryPath)),
 			dir: normalizedRepositoryPath(repositoryPath),
 			oid,
 		});
@@ -418,12 +711,19 @@ function mapCommitChanges(changes: Awaited<ReturnType<typeof git.log>>[number]["
 }
 
 function normalizedRepositoryPath(path: string): string {
-	const trimmed = path.trim().replace(/^\.\/+/, "").replace(/\/+$/, "");
-	return trimmed || ".";
+	return normalizeRepositoryRoot(path);
 }
 
 function pathInRepository(repositoryPath: string, path: string): string {
-	return repositoryPath === "." ? path : `${repositoryPath}/${path}`;
+	const root = normalizedRepositoryPath(repositoryPath);
+	const safePath = normalizeRepositoryFilePath(path);
+	return root === "." ? safePath : `${root}/${safePath}`;
+}
+
+function assertPathsDoNotTargetGitMetadata(paths: string[]): void {
+	if (paths.some((path) => path === ".git" || path.startsWith(".git/"))) {
+		throw new Error("Git metadata cannot be changed as a repository file.");
+	}
 }
 
 function statusLabel(head: number, workdir: number, stage: number): string {
@@ -437,26 +737,63 @@ function statusLabel(head: number, workdir: number, stage: number): string {
 }
 
 export class ObsidianGitFs {
+	skipIgnoredEntry?: (path: string, directory: boolean) => Promise<boolean>;
 	// Obsidian's mobile vault index can briefly retain a path after the backing
 	// file has been moved or deleted. Validate listed entries once and reuse the
 	// result for isomorphic-git's immediately following lstat call.
+	// Keep a status walk from flooding the mobile filesystem bridge. History
+	// uses a separate, unrestricted reader so its small reads can run promptly.
+	private activeScanReads = 0;
+	private readonly waitingScanReads: Array<() => void> = [];
+
+	private async scanRead<T>(operation: () => Promise<T>): Promise<T> {
+		if (!this.statusScan) return operation();
+		if (this.activeScanReads >= 32) await new Promise<void>(resolve => this.waitingScanReads.push(resolve));
+		else this.activeScanReads++;
+		try { return await operation(); }
+		finally {
+			const next = this.waitingScanReads.shift();
+			if (next) next();
+			else this.activeScanReads--;
+		}
+	}
+
 	private readonly validatedStats = new Map<string, Stat>();
+	private readonly nestedGitDirectoryCache = new Map<string, boolean>();
+	private readonly knownFilePaths = new Set<string>();
+	// Only status scans reuse index metadata. Mutating Git operations keep fresh
+	// stats, and each new scan starts with an empty cache.
+	private readonly scanStats = new Map<string, Promise<Stat | null>>();
+	private readonly scanReads = new Map<string, Promise<Uint8Array | string>>();
+	private readonly contentReads = new Set<string>();
+	readonly scanMetrics: RepositoryScanMetrics = {
+		directoryLists: 0,
+		statCalls: 0,
+		indexStatCalls: 0,
+		nestedRepositoryChecks: 0,
+		worktreeFileReads: 0,
+		worktreeBytesRead: 0,
+		hashCacheHits: 0,
+		cachePersistenceFailed: false,
+	};
 
 	readonly promises = {
 		readFile: async (path: string, options?: string | { encoding?: string }): Promise<Uint8Array | string> => {
-			try {
-				const encoding = typeof options === "string" ? options : options?.encoding;
-				if (encoding === "utf8" || encoding === "utf-8") {
-					return this.adapter.read(this.normalized(path));
-				}
-				return new Uint8Array(await this.adapter.readBinary(this.normalized(path)));
-			} catch (error) {
-				throw this.fileSystemError(path, error);
-			}
+			const normalized = this.normalized(path);
+			const encoding = typeof options === "string" ? options : options?.encoding;
+			const read = () => this.readAdapterFile(normalized, encoding);
+			if (!this.statusScan || (!this.isGitMetadata(normalized) && normalized.split("/").pop() !== ".gitignore")) return read();
+			const key = `${normalized}\0${encoding ?? "binary"}`;
+			let pending = this.scanReads.get(key);
+			if (!pending) { pending = read(); this.scanReads.set(key, pending); }
+			return pending;
 		},
 		writeFile: async (path: string, data: Uint8Array | string): Promise<void> => {
+			this.assertWritable();
+			this.forgetPath(path);
 			const normalizedPath = this.normalized(path);
 			try {
+				await this.assertRepositoryBoundary(normalizedPath);
 				if (typeof data === "string") {
 					await this.adapter.write(normalizedPath, data);
 					return;
@@ -470,8 +807,11 @@ export class ObsidianGitFs {
 			}
 		},
 		unlink: async (path: string): Promise<void> => {
+			this.assertWritable();
+			this.forgetPath(path);
 			const normalizedPath = this.normalized(path);
 			try {
+				await this.assertRepositoryBoundary(normalizedPath);
 				await this.adapter.remove(normalizedPath);
 			} catch (error) {
 				throw this.adapterOperationError("remove", normalizedPath, error);
@@ -479,8 +819,12 @@ export class ObsidianGitFs {
 		},
 		readdir: async (path: string): Promise<string[]> => {
 			try {
-				const listed = await this.adapter.list(this.normalized(path));
 				const directory = this.normalized(path);
+				await this.assertRepositoryBoundary(directory);
+				if (this.statusScan && !this.isGitMetadata(directory) && !this.isStatusPathRelevant(directory)) return [];
+				if (this.statusScan && !this.isGitMetadata(directory) && await this.skipIgnoredEntry?.(directory, true)) return [];
+				this.scanMetrics.directoryLists += 1;
+				const listed = await this.scanRead(() => this.adapter.list(directory));
 				const stripDirectoryPrefix = (entry: string): string => {
 					const normalizedEntry = entry.replace(/^\.\//, "");
 					if (directory !== "." && normalizedEntry.startsWith(`${directory}/`)) {
@@ -489,13 +833,23 @@ export class ObsidianGitFs {
 					return normalizedEntry;
 				};
 				const entries = [...listed.files, ...listed.folders];
+				const folders = new Set(listed.folders);
 				const existingEntries = await Promise.all(
 					entries.map(async (entry) => {
 						const relativePath = stripDirectoryPrefix(entry);
 						const candidatePath = directory === "." ? relativePath : `${directory}/${relativePath}`;
+						if (this.statusScan && !this.isGitMetadata(directory) && !this.isStatusPathRelevant(candidatePath)) return null;
+						if (this.statusScan && !this.isGitMetadata(directory) &&
+							await this.skipIgnoredEntry?.(candidatePath, folders.has(entry))) return null;
 						try {
-							const stat = await this.adapter.stat(candidatePath);
-							return stat ? { relativePath, candidatePath, stat } : null;
+							const stat = await this.readStat(candidatePath, candidatePath);
+							if (!stat) return null;
+							if (stat.type === "file") this.knownFilePaths.add(candidatePath);
+							else {
+								this.knownFilePaths.delete(candidatePath);
+								if (await this.isNestedGitRepository(candidatePath)) return null;
+							}
+							return { relativePath, candidatePath, stat };
 						} catch (error) {
 							if (isMissingPathError(error)) return null;
 							throw error;
@@ -514,16 +868,22 @@ export class ObsidianGitFs {
 			}
 		},
 		mkdir: async (path: string): Promise<void> => {
+			this.assertWritable();
+			this.forgetPath(path);
 			const normalizedPath = this.normalized(path);
 			try {
+				await this.assertRepositoryBoundary(normalizedPath);
 				await this.adapter.mkdir(normalizedPath);
 			} catch (error) {
 				throw this.adapterOperationError("create folder", normalizedPath, error);
 			}
 		},
 		rmdir: async (path: string): Promise<void> => {
+			this.assertWritable();
+			this.forgetPath(path);
 			const normalizedPath = this.normalized(path);
 			try {
+				await this.assertRepositoryBoundary(normalizedPath);
 				await this.adapter.rmdir(normalizedPath, false);
 			} catch (error) {
 				throw this.adapterOperationError("remove folder", normalizedPath, error);
@@ -539,14 +899,21 @@ export class ObsidianGitFs {
 		},
 	};
 
-	constructor(private readonly adapter: DataAdapter) {}
+	constructor(
+		private readonly adapter: DataAdapter,
+		private readonly repositoryRoot = ".",
+		private readonly statusScan?: { filepaths: readonly string[]; loadedStats?: ReadonlyMap<string, Stat> },
+	) {
+		this.repositoryRoot = normalizeRepositoryRoot(repositoryRoot);
+	}
 
 	private normalized(path: string): string {
-		return path.replace(/^\.\//, "").replace(/\\/g, "/");
+		return normalizeRepositoryRoot(path);
 	}
 
 	private async stat(path: string): Promise<git.Stat> {
 		const normalizedPath = this.normalized(path);
+		await this.assertRepositoryBoundary(normalizedPath);
 		const validated = this.validatedStats.get(normalizedPath);
 		const value = validated ?? await this.readStat(normalizedPath, path);
 		if (validated) this.validatedStats.delete(normalizedPath);
@@ -572,11 +939,99 @@ export class ObsidianGitFs {
 	}
 
 	private async readStat(path: string, originalPath: string): Promise<Stat | null> {
+		if (!this.statusScan) return this.readAdapterStat(path, originalPath);
+		const loaded = !this.isGitMetadata(path) && this.statusScan.loadedStats?.get(path);
+		if (loaded) return { ...loaded };
+		let pending = this.scanStats.get(path);
+		if (!pending) { pending = this.readAdapterStat(path, originalPath); this.scanStats.set(path, pending); }
+		return pending;
+	}
+
+	worktreeStat(relativePath: string, fresh = false): Promise<Stat | null> {
+		const path = pathInRepository(this.repositoryRoot, relativePath);
+		return fresh ? this.readAdapterStat(path, path) : this.readStat(path, path);
+	}
+	wasWorktreeRead(relativePath: string): boolean {
+		return this.contentReads.has(pathInRepository(this.repositoryRoot, relativePath));
+	}
+
+	private async readAdapterFile(path: string, encoding?: string): Promise<Uint8Array | string> {
 		try {
-			return await this.adapter.stat(path);
+			await this.assertRepositoryBoundary(path);
+			const data = encoding === "utf8" || encoding === "utf-8"
+				? await this.scanRead(() => this.adapter.read(path)) : new Uint8Array(await this.scanRead(() => this.adapter.readBinary(path)));
+			if (!this.isGitMetadata(path)) {
+				if (encoding !== "utf8" && encoding !== "utf-8") this.contentReads.add(path);
+				this.scanMetrics.worktreeFileReads++;
+				this.scanMetrics.worktreeBytesRead += typeof data === "string" ? new TextEncoder().encode(data).byteLength : data.byteLength;
+			}
+			return data;
+		} catch (error) { throw this.fileSystemError(path, error); }
+	}
+
+	private async readAdapterStat(path: string, originalPath: string): Promise<Stat | null> {
+		try {
+			this.scanMetrics.statCalls += 1;
+			if (path === pathInRepository(this.repositoryRoot, ".git/index")) this.scanMetrics.indexStatCalls += 1;
+			return await this.scanRead(() => this.adapter.stat(path));
 		} catch (error) {
 			throw this.fileSystemError(originalPath, error);
 		}
+	}
+
+	private isGitMetadata(path: string): boolean {
+		const gitdir = pathInRepository(this.repositoryRoot, ".git");
+		return path === gitdir || path.startsWith(`${gitdir}/`);
+	}
+
+	private isStatusPathRelevant(path: string): boolean {
+		if (this.isGitMetadata(path)) return false;
+		const relative = path === this.repositoryRoot ? "."
+			: this.repositoryRoot === "." ? path : path.slice(this.repositoryRoot.length + 1);
+		return this.statusScan!.filepaths.some((target) => target === "." || relative === "." || relative === target ||
+			relative.startsWith(`${target}/`) || target.startsWith(`${relative}/`));
+	}
+
+	private assertWritable(): void {
+		if (this.statusScan) throw new Error("Status scans cannot write repository files.");
+	}
+
+	private forgetPath(path: string): void {
+		const normalized = this.normalized(path);
+		if (!this.isGitMetadata(normalized)) invalidateStatusHashCache(this.adapter, normalized);
+		this.knownFilePaths.delete(normalized);
+		this.validatedStats.delete(normalized);
+		this.nestedGitDirectoryCache.delete(normalized);
+	}
+
+	private async assertRepositoryBoundary(path: string): Promise<void> {
+		const normalizedPath = this.normalized(path);
+		let relativePath: string;
+		if (this.repositoryRoot === ".") relativePath = normalizedPath;
+		else if (normalizedPath === this.repositoryRoot) relativePath = "";
+		else if (normalizedPath.startsWith(`${this.repositoryRoot}/`)) relativePath = normalizedPath.slice(this.repositoryRoot.length + 1);
+		else throw new Error(`Git operation path "${normalizedPath}" escapes repository root "${this.repositoryRoot}".`);
+
+		const segments = relativePath.split("/").filter(Boolean);
+		let candidate = this.repositoryRoot === "." ? "" : this.repositoryRoot;
+		for (const segment of segments) {
+			candidate = candidate ? `${candidate}/${segment}` : segment;
+			if (segment === ".git" && candidate === (this.repositoryRoot === "." ? ".git" : `${this.repositoryRoot}/.git`)) break;
+			if (candidate !== this.repositoryRoot && await this.isNestedGitRepository(candidate)) {
+				throw new Error(`Repository boundary blocked access into nested Git repository at "${candidate}".`);
+			}
+		}
+	}
+
+	private async isNestedGitRepository(path: string): Promise<boolean> {
+		const normalizedPath = this.normalized(path);
+		if (normalizedPath === this.repositoryRoot || this.knownFilePaths.has(normalizedPath)) return false;
+		const cached = this.nestedGitDirectoryCache.get(normalizedPath);
+		if (cached !== undefined) return cached;
+		this.scanMetrics.nestedRepositoryChecks += 1;
+		const hasMetadata = await this.scanRead(() => this.adapter.exists(`${normalizedPath}/.git`));
+		this.nestedGitDirectoryCache.set(normalizedPath, hasMetadata);
+		return hasMetadata;
 	}
 
 	private fileSystemError(path: string, cause?: unknown): Error & { code: string } {
