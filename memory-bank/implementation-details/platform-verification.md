@@ -79,3 +79,9 @@ workflow or iOS acceptance was recorded. The Obsidian version was not captured.
 
 The plugin updater's GitHub API request returned an unauthenticated rate-limit
 error; the direct install worked around it and did not verify updater behavior.
+
+## 2026-11-29 Android adb install and scan timing
+
+- Pushed `main.js`, `styles.css`, and `manifest.json` via `adb` to `/storage/emulated/0/Notes/typora-notes/.obsidian/plugins/obsidian-git-sync/` on OnePlus Nord 4 (`CPH2661`) and restarted `md.obsidian`.
+- Verified `FastStatusScanner` + `ChangesSnapshotCache` live in `activity.log`: cold startup scan dropped from `11,486 ms` (`205` directory lists, `229` boundary checks) to `2,407 ms` (`1` directory list, `4` boundary checks) with immediate saved preview rendering.
+- All 73 automated tests and the production build passed. Visual confirmation of the final collapsible commit composer and compact button sizing push remains pending; iOS and full multi-repository workflow acceptance remain open.

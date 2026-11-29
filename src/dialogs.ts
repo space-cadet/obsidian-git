@@ -227,7 +227,29 @@ export class GitignoreEditorModal extends Modal {
 	}
 }
 
+export class FileDiffModal extends Modal {
+	constructor(
+		app: App,
+		private readonly filePath: string,
+		private readonly sectionLabel: string,
+		private readonly patchText: string,
+	) {
+		super(app);
+	}
 
+	onOpen(): void {
+		this.contentEl.empty();
+		this.contentEl.createEl("h2", { text: `Diff: ${this.filePath}` });
+		this.contentEl.createEl("p", { text: this.sectionLabel, cls: "setting-item-description" });
+		this.contentEl.createEl("pre", {
+			cls: "git-sync-diff-viewer",
+			text: this.patchText || "No textual differences.",
+		});
+		const actions = this.contentEl.createDiv({ cls: "git-sync-confirm-actions" });
+		const close = actions.createEl("button", { text: "Close", attr: { type: "button" } });
+		close.addEventListener("click", () => this.close());
+	}
+}
 
 interface GitProgressModalCallbacks {
 	onPhase?: (phase: string) => void;

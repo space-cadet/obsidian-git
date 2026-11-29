@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-29
+
+- Added `ChangesSnapshotCache` for instant saved Changes preview hydration on `view-open` with background reconciliation and persisted `HEAD`-vs-index delta (`headDelta`). - T3, T4, T14
+- Added `FastStatusScanner` with cached immutable `HEAD` trees, direct `.git/index` v2/v3 parsing, compiled `.gitignore` ancestor/`dir/*` pruning, and `loadedStats` shortcut with dotfile checks; reduced Android cold startup scan from `11.5s` to `2.4s`. - T3, T4, T10, T14
+- Added top-docked collapsible commit composer, compact mobile buttons, active filter chip, `Select all` toggle, `Invert selection`, `FileDiffModal`, page-specific top `...` overflow menus (`Changes`, `Commits`, `Log`), and Log filter/copy/export/clear. - T1, T4, T5, T6, T8
+- Expanded automated suite to 73 passing tests and installed on Android (`CPH2661`) via `adb`. - T10, T15
+
 ## 2026-11-28
 
 - Tightened the mobile Git Sync header and Changes controls; added direct

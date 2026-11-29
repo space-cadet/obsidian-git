@@ -58,3 +58,10 @@ test("folder selection helpers count, clear visible paths, and prune removed pat
 	selection.clear();
 	assert.deepEqual(selectedPaths(selection), []);
 });
+
+test("invert toggles selection for the given candidate list", () => {
+	const selection = new ChangeSelection();
+	selection.setSelected(["a.md", "d.md"], true);
+	selection.invert(changes);
+	assert.deepEqual(selectedPaths(selection), ["b.md", "c.md", "e.md"]);
+});

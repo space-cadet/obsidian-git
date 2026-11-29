@@ -86,3 +86,9 @@ export function cacheCommitDetails(adapter:DataAdapter,root:string,hash:string,f
  const value=store(adapter),key=JSON.stringify([normalizeRepositoryRoot(root),hash]);
  value.details.delete(key);value.details.set(key,clone(files));value.persist();
 }
+export function clearRepositoryHistoryCache(adapter:DataAdapter,root:string):void {
+ const value=store(adapter),normalized=normalizeRepositoryRoot(root),prefix=`[${JSON.stringify(normalized)},`;
+ for(const [ref,key] of value.refs) if(ref.startsWith(prefix)){value.refs.delete(ref);value.histories.delete(key);}
+ for(const key of value.details.keys()) if(key.startsWith(prefix)) value.details.delete(key);
+ value.persist();
+}

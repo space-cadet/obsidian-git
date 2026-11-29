@@ -32,6 +32,13 @@ export class ChangeSelection {
 		this.setSelected(changes.map((change) => change.path), true);
 	}
 
+	invert(changes: readonly PathChange[]): void {
+		for (const change of changes) {
+			if (this.isSelected(change.path)) this.deselect(change.path);
+			else this.select(change.path);
+		}
+	}
+
 	clear(): void {
 		this.selectedPaths.clear();
 	}

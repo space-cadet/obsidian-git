@@ -231,3 +231,10 @@ across the whole vault.
 Successive Android builds reduced initial Changes scan time from 25.4 seconds to 14.9 seconds and then 10.4 seconds. The latest scan made 353 metadata requests, down from 3,326, and returned seven files matching an explicit refresh. A separate explicit refresh still took 26.8 seconds. The counts and times are observations from typora-notes on a OnePlus Nord 4; they are not a controlled large-repository benchmark.
 
 The next performance step is a repository-scoped state and reconciliation component with path updates for known events and an authoritative full-scan fallback. Preserve existing freshness semantics and measure startup, single-file changes, external edits while closed, explicit refresh, and repository sizes beyond this vault.
+
+## 2026-11-29 FastStatusScanner and ChangesSnapshotCache
+
+- Added `src/ChangesSnapshotCache.ts` to hydrate the saved `ChangedFile[]` preview immediately on `view-open` while reconciling in the background, and to persist the `HEAD`-vs-index delta (`headDelta`) across restarts.
+- Added `src/FastStatusScanner.ts` with cached immutable `HEAD` trees, direct `.git/index` v2/v3 binary parsing, compiled `.gitignore` ancestor/`dir/*` pruning, parallel 32-way traversal, and `loadedStats` shortcut with root/tracked dotfile checks while preserving `VerifiedHashCache` safeguards.
+- Synthetic 2,000-note benchmark dropped from `596 ms` to `25.8 ms`–`39.5 ms`.
+- Android (`CPH2661`, `typora-notes` vault) cold startup scan dropped from `11,486 ms` (`205` directory lists, `229` boundary checks) to `2,407 ms` (`1` directory list, `4` boundary checks).

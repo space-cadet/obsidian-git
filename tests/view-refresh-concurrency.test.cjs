@@ -24,10 +24,18 @@ function fixture() {
  const code = ts.transpileModule(fs.readFileSync('src/GitSyncView.ts', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
  }).outputText;
+ const savedSnapshots = [];
+ let previewChanges;
+ const changesCache = {
+  cachedChangesPreview: () => previewChanges,
+  cacheChangesSnapshot: (_adapter, root, changes) => savedSnapshots.push({ root, changes }),
+  clearChangesSnapshotCache: () => { previewChanges = undefined; },
+ };
  vm.runInNewContext(code, {
   exports, Date, Map, Set, Promise,
   require: name => name === 'obsidian' ? { ItemView: class {} }
-   : name === './CommitHistoryCache' ? { cachedHistoryPreview: () => undefined, cachedCommitDetails: () => undefined }
+   : name === './CommitHistoryCache' ? { cachedHistoryPreview: () => undefined, cachedCommitDetails: () => undefined, clearRepositoryHistoryCache: () => {} }
+   : name === './ChangesSnapshotCache' ? changesCache
    : name === './repository' ? repository
    : name === './operationDiagnostics' ? { elapsedMilliseconds: t => Date.now() - t, formatMilliseconds: String }
    : {},
@@ -44,7 +52,7 @@ function fixture() {
   render() {}, hydrateCommitChanges: value => value, recordRepositoryActivity() {},
   flushPendingIntegrationStagePaths() {},
  });
- return { view, remote, local, detailReads };
+ return { view, remote, local, detailReads, savedSnapshots, setPreview: value => { previewChanges = value; } };
 }
 
 test('remote history refresh does not abandon an in-flight Changes scan or leave its spinner active', async () => {
@@ -202,4 +210,21 @@ test('changing the configured remote branch discards history from the previous b
  for (let i = 0; i < 10; i++) await Promise.resolve();
  assert.equal(view.remoteCommits[0].oid, 'new-branch');
  assert.equal(view.commitHistoryBranchName, 'other');
+});
+
+test('saved Changes preview hydrates immediately while background scan reconciles', async () => {
+ const { view, savedSnapshots, setPreview } = fixture();
+ setPreview([{ path: 'cached.md', status: 'Modified', staged: true }]);
+ const changes = deferred();
+ view.readChangesForRefresh = () => changes.promise;
+ const refresh = view.refreshRepositoryState('view-open');
+ assert.deepEqual(view.changes, [{ path: 'cached.md', status: 'Modified', staged: true }]);
+ assert.equal(view.changesPreviewOnly, true);
+ while (view.repositoryState.kind !== 'ready') await Promise.resolve();
+ changes.resolve([{ path: 'live.md', status: 'Untracked', staged: false }]);
+ await refresh;
+ assert.deepEqual(view.changes, [{ path: 'live.md', status: 'Untracked', staged: false }]);
+ assert.equal(view.changesPreviewOnly, false);
+ assert.equal(savedSnapshots.length, 1);
+ assert.equal(savedSnapshots[0].changes[0].path, 'live.md');
 });

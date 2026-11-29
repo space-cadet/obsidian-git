@@ -1,6 +1,10 @@
 # Active Context
 
-*Last Updated: 2026-11-28 17:13:03 IST*
+*Last Updated: 2026-11-29 11:41:31 IST*
+
+## Current Focus — 2026-11-29
+
+- **T1/T3/T4/T5/T6/T8/T10/T14/T15** — Added `ChangesSnapshotCache` (immediate saved preview on `view-open` + persisted `HEAD`-vs-index delta) and `FastStatusScanner` (cached `HEAD` tree, direct `.git/index` v2/v3 parser, compiled `.gitignore` with ancestor/`dir/*` pruning, and `loadedStats` shortcut with dotfile checks). Android cold startup scan in `typora-notes` dropped from `11.5s` (`205` directory lists, `229` boundary checks) to `2.4s` (`1` directory list, `4` boundary checks). Added collapsible top commit composer, compact mobile buttons, page-specific top `...` overflow menus (`Changes`, `Commits`, `Log`), `Select all` toggle, `Invert selection`, `FileDiffModal`, and Log export/clear. All 73 tests and production build pass; installed on Android (`CPH2661`) via `adb`.
 
 ## Current Focus — 2026-11-28
 

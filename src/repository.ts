@@ -5,6 +5,7 @@ import * as git from "isomorphic-git";
 import { normalizeRepositoryFilePath, normalizeRepositoryRoot } from "./repositoryPaths";
 import { repositoryMutationCoordinator } from "./RepositoryMutationCoordinator";
 import { getStatusHashCache, flushStatusCache, invalidateStatusHashCache } from "./RepositoryStatusCache";
+import { readFastStatusMatrix } from "./FastStatusScanner";
 
 const browserGlobal = globalThis as typeof globalThis & { Buffer?: typeof Buffer };
 browserGlobal.Buffer ??= Buffer;
@@ -239,6 +240,16 @@ async function readStatusMatrix(
 	const fs = new ObsidianGitFs(adapter, dir, { filepaths: paths, loadedStats: forceVerify ? undefined : loadedStats });
 	try {
 		if (paths.length === 0) return [];
+		const fast = await readFastStatusMatrix(
+			adapter,
+			dir,
+			fs,
+			fs.scanMetrics,
+			paths,
+			forceVerify,
+			forceVerify ? undefined : loadedStats,
+		);
+		if (fast !== null) return fast;
 		return await readCachedStatusMatrix(adapter, dir, fs, paths, forceVerify);
 	} finally {
 		fs.scanMetrics.cachePersistenceFailed = !flushStatusCache(adapter);

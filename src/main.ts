@@ -1,4 +1,5 @@
 import { configureCommitHistoryCache } from "./CommitHistoryCache";
+import { configureChangesSnapshotCache } from "./ChangesSnapshotCache";
 import { Notice, Plugin } from "obsidian";
 import { GIT_BRANCH, GIT_COMMIT_HASH } from "./build-info";
 import { createIntegrationProvider } from "./integrationProvider";
@@ -66,6 +67,11 @@ export default class GitSyncPlugin extends Plugin {
         let savedHistory: unknown;
         try { savedHistory = this.app.loadLocalStorage(historyCacheKey); } catch { /* Start uncached. */ }
         configureCommitHistoryCache(this.app.vault.adapter, savedHistory, value => this.app.saveLocalStorage(historyCacheKey, value));
+
+		const changesCacheKey = `${this.manifest.id}:changes-snapshot-v1`;
+		let savedChanges: unknown;
+		try { savedChanges = this.app.loadLocalStorage(changesCacheKey); } catch { /* Start uncached. */ }
+		configureChangesSnapshotCache(this.app.vault.adapter, savedChanges, (value) => this.app.saveLocalStorage(changesCacheKey, value));
 
 		const cacheKey = `${this.manifest.id}:verified-hashes-v1`;
 		let savedHashes: unknown;
@@ -416,6 +422,20 @@ export default class GitSyncPlugin extends Plugin {
 
 	getActivity(): readonly ActivityEntry[] {
 		return this.activity;
+	}
+
+	async clearActivityLog(): Promise<void> {
+		this.activity = [];
+		await this.replaceActivityLog([]);
+		this.recordActivity("Activity log cleared.");
+	}
+
+	async exportActivityLogToVault(): Promise<string> {
+		const path = `git-sync-activity-${formatFileTimestamp(new Date())}.log`;
+		const lines = this.activity.slice().reverse().map(serializeActivityEntry);
+		await this.app.vault.adapter.write(path, lines.length > 0 ? `${lines.join("\n")}\n` : "");
+		this.recordActivity(`Activity log exported to ${path}.`);
+		return path;
 	}
 
 	private activityLogPath(): string {

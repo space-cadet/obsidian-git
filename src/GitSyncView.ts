@@ -1,4 +1,6 @@
-import { cachedHistoryPreview, cachedCommitDetails } from "./CommitHistoryCache";
+import { cachedHistoryPreview, cachedCommitDetails, clearRepositoryHistoryCache } from "./CommitHistoryCache";
+import { cachedChangesPreview, cacheChangesSnapshot, clearChangesSnapshotCache } from "./ChangesSnapshotCache";
+import { readDiff } from "./GitDiff";
 import {
 	App,
 	ItemView,
@@ -34,9 +36,9 @@ import {
 	unstageFile,
 	unstageFiles,
 } from "./repository";
-import { BranchManagerModal, CloneRepositoryModal, ConfirmActionModal, GitignoreEditorModal, RepositoryFolderModal } from "./dialogs";
+import { BranchManagerModal, CloneRepositoryModal, ConfirmActionModal, FileDiffModal, GitignoreEditorModal, RepositoryFolderModal } from "./dialogs";
 import type { CloneRepositoryDetails } from "./dialogs";
-import { ACTIVITY_PAGE_SIZE, normalizeRepositoryRoot } from "./pluginData";
+import { ACTIVITY_PAGE_SIZE, normalizeRepositoryRoot, serializeActivityEntry, type ActivityLevel } from "./pluginData";
 import { repositoryRootsOverlap } from "./repositoryPaths";
 import { elapsedMilliseconds, formatMilliseconds } from "./operationDiagnostics";
 import { renderActivityPanel } from "./ActivityPanel";
@@ -111,6 +113,7 @@ export class GitSyncView extends ItemView {
 	private readonly collapsedChangeFolders = new Set<string>();
 	private changesError: string | null = null;
 	private changesRefreshRequired = false;
+	private changesPreviewOnly = false;
 	private repositoryRefreshInProgress = false;
 	private readonly pendingIntegrationStagePaths = new Set<string>();
 	private committing = false;
@@ -120,10 +123,12 @@ export class GitSyncView extends ItemView {
 	private readonly pendingFileActions = new Set<string>();
 	private commitHistoryRefreshInProgress = false;
 	private commitMessage = "";
+	private commitComposerCollapsed = false;
 	private changesContentEl: HTMLElement | null = null;
 	private changesScrollTop = 0;
 	private refreshGeneration = 0;
 	private activityVisibleCount = ACTIVITY_PAGE_SIZE;
+	private activityLevelFilter: ActivityLevel | "ALL" = "ALL";
 	private commitHistoryLoading = false;
 	private remoteHistoryLoading = false;
 	private lastRepositoryActivity = "";
@@ -151,21 +156,32 @@ export class GitSyncView extends ItemView {
 
 	onOpen(): Promise<void> {
 		this.backgroundViewOpen = true;
-		if (!this.backgroundEventsRegistered) {
-			this.registerEvent(this.app.vault.on("create", (file) => this.queueBackgroundFileRefresh(file)));
-			this.registerEvent(this.app.vault.on("modify", (file) => this.queueBackgroundFileRefresh(file)));
-			this.registerEvent(this.app.vault.on("delete", (file) => this.queueBackgroundFileRefresh(file)));
-			this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
-				this.queueBackgroundFileRefresh(file, oldPath);
-			}));
-			this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
-				if (leaf !== this.leaf) return;
-				this.flushPendingBackgroundRefresh();
-			}));
-			this.backgroundEventsRegistered = true;
+		const repositoryPath = this.plugin.settings.repositoryPath.trim();
+		if (repositoryPath && !this.changes && !this.changesRefreshRequired) {
+			const preview = cachedChangesPreview(this.app.vault.adapter, repositoryPath);
+			if (preview) {
+				this.changes = preview;
+				this.changesPreviewOnly = true;
+			}
 		}
 		this.render();
-		void this.refreshRepositoryState("view-open");
+		this.app.workspace.onLayoutReady(() => {
+			if (!this.backgroundViewOpen) return;
+			if (!this.backgroundEventsRegistered) {
+				this.registerEvent(this.app.vault.on("create", (file) => this.queueBackgroundFileRefresh(file)));
+				this.registerEvent(this.app.vault.on("modify", (file) => this.queueBackgroundFileRefresh(file)));
+				this.registerEvent(this.app.vault.on("delete", (file) => this.queueBackgroundFileRefresh(file)));
+				this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+					this.queueBackgroundFileRefresh(file, oldPath);
+				}));
+				this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
+					if (leaf !== this.leaf) return;
+					this.flushPendingBackgroundRefresh();
+				}));
+				this.backgroundEventsRegistered = true;
+			}
+			void this.refreshRepositoryState("view-open");
+		});
 		return Promise.resolve();
 	}
 
@@ -693,6 +709,7 @@ export class GitSyncView extends ItemView {
 		const branchName = settings.branchName.trim();
 		if (this.commitHistoryRepositoryPath !== repositoryPath) {
 			this.changes = null;
+			this.changesPreviewOnly = false;
 			this.changesError = null;
 			this.commits = null;
 			this.remoteCommits = null;
@@ -733,12 +750,20 @@ export class GitSyncView extends ItemView {
         }
 		if (!refreshChanges && !historyOnly) {
 			this.changes = null;
+			this.changesPreviewOnly = false;
 			this.changesError = null;
 			this.changeSelection.clear();
+		} else if (refreshChanges && !this.changes && !this.changesRefreshRequired) {
+			const preview = cachedChangesPreview(this.app.vault.adapter, repositoryPath);
+			if (preview) {
+				this.changes = preview;
+				this.changesPreviewOnly = true;
+			}
 		}
 		this.repositoryState = { kind: "checking", repositoryPath };
 		if (this.activeTab === "Changes" && this.changesContentEl?.isConnected) {
 			this.renderRepositoryContext(this.contentEl, repositoryPath);
+			if (this.changesPreviewOnly) this.updateChangesContent();
 		} else {
 			this.render();
 		}
@@ -755,11 +780,14 @@ export class GitSyncView extends ItemView {
 					const changes = await timed("changes", () => this.readChangesForRefresh(repositoryPath, reason, undefined, forceVerify));
 					if (generation !== this.refreshGeneration) return;
 					this.changes = changes;
+					this.changesPreviewOnly = false;
+					cacheChangesSnapshot(this.app.vault.adapter, repositoryPath, changes);
 					const availablePaths = new Set(this.changes.map((change) => change.path));
 					this.changeSelection.retainAvailablePaths(availablePaths);
 					this.changesError = null;
 				} catch (error) {
 					this.changes = null;
+					this.changesPreviewOnly = false;
 					this.changesError = error instanceof Error ? error.message : "Unable to read local changes.";
 				}
 			}
@@ -769,6 +797,7 @@ export class GitSyncView extends ItemView {
 
 		} else {
 			this.changes = null;
+			this.changesPreviewOnly = false;
 			this.changesError = null;
 			this.commits = null;
 			this.remoteCommits = null;
@@ -894,6 +923,7 @@ export class GitSyncView extends ItemView {
 			return;
 		}
 		if (!this.changes) {
+			this.renderCommitComposer(content, null);
 			content.createEl("p", {
 				text: "Reading local changes…",
 				cls: "git-sync-state-description",
@@ -901,42 +931,67 @@ export class GitSyncView extends ItemView {
 			});
 			this.renderChangeSection(content, "staged", "STAGED", [], "Unstage selected", true);
 			this.renderChangeSection(content, "uncommitted", "UNCOMMITTED CHANGES", [], "Stage selected", true);
-			this.renderCommitComposer(content, null);
 			return;
 		}
 		const staged = this.changes.filter((change) => change.staged);
 		const uncommitted = this.changes.filter((change) => !change.staged);
+		this.renderCommitComposer(content, staged.length);
+		if (this.changesPreviewOnly || this.repositoryRefreshInProgress) {
+			content.createDiv({
+				cls: "git-sync-checking-banner",
+				text: this.changesPreviewOnly ? "Showing saved changes · Checking…" : "Checking for changes…",
+				attr: { "aria-busy": "true", role: "status" },
+			});
+		}
 		this.renderChangeSection(content, "staged", "STAGED", staged, "Unstage selected");
 		this.renderChangeSection(content, "uncommitted", "UNCOMMITTED CHANGES", uncommitted, "Stage selected");
-
-		this.renderCommitComposer(content, staged.length);
 	}
 
 	private renderCommitComposer(content: HTMLElement, stagedCount: number | null): void {
-		const commit = content.createDiv({ cls: "git-sync-commit" });
-		commit.createDiv({ text: "Commit staged changes", cls: "git-sync-commit-title" });
-		commit.createDiv({
-			text: stagedCount === null
-				? "Checking staged files…"
-				: `${stagedCount} file${stagedCount === 1 ? "" : "s"} staged`,
-			cls: "git-sync-commit-meta",
+		const commit = content.createDiv({
+			cls: this.commitComposerCollapsed ? "git-sync-commit is-collapsed" : "git-sync-commit",
 		});
+		const header = commit.createDiv({ cls: "git-sync-commit-header" });
+		const toggle = header.createEl("button", {
+			cls: "git-sync-commit-toggle",
+			attr: {
+				type: "button",
+				"aria-expanded": String(!this.commitComposerCollapsed),
+				"aria-label": this.commitComposerCollapsed ? "Expand commit message box" : "Collapse commit message box",
+			},
+		});
+		const toggleIcon = toggle.createSpan({ cls: "git-sync-commit-toggle-icon" });
+		setIcon(toggleIcon, this.commitComposerCollapsed ? "chevron-right" : "chevron-down");
+		toggle.createSpan({
+			cls: "git-sync-commit-title",
+			text: stagedCount === null
+				? "Commit"
+				: `Commit (${stagedCount} staged)`,
+		});
+		toggle.addEventListener("click", () => {
+			this.commitComposerCollapsed = !this.commitComposerCollapsed;
+			this.updateChangesContent();
+		});
+		const committing = this.committing && !this.activeChangeAction;
+		const commitButton = header.createEl("button", {
+			cls: "mod-cta git-sync-commit-button",
+			attr: { type: "button", "aria-busy": String(committing) },
+		});
+		commitButton.createSpan({ text: committing ? "Committing…" : "Commit" });
+		if (!committing && stagedCount !== null && stagedCount > 0) {
+			commitButton.createSpan({ cls: "git-sync-commit-count", text: String(stagedCount) });
+		}
+		commitButton.disabled = stagedCount === null || stagedCount === 0 || this.committing;
+		commitButton.addEventListener("click", () => void this.commit(this.commitMessage));
+
+		if (this.commitComposerCollapsed) return;
 		const message = commit.createEl("textarea", {
-			attr: { placeholder: "Commit message", "aria-label": "Commit message", rows: "3" },
+			attr: { placeholder: "Commit message…", "aria-label": "Commit message", rows: "2" },
 		});
 		message.value = this.commitMessage;
 		message.addEventListener("input", () => {
 			this.commitMessage = message.value;
 		});
-		const commitActions = commit.createDiv({ cls: "git-sync-commit-actions" });
-		const committing = this.committing && !this.activeChangeAction;
-		const commitButton = commitActions.createEl("button", {
-			text: committing ? "Committing…" : "Commit",
-			cls: "mod-cta",
-			attr: { type: "button", "aria-busy": String(committing) },
-		});
-		commitButton.disabled = stagedCount === null || stagedCount === 0 || this.committing;
-		commitButton.addEventListener("click", () => void this.commit(message.value));
 	}
 
 	private renderCommits(content: HTMLElement): void {
@@ -1107,6 +1162,20 @@ export class GitSyncView extends ItemView {
 			header.createSpan({ cls: "git-sync-section-empty-summary", text: section === "staged" ? "No staged files" : "No changes" });
 			return;
 		}
+		if (this.hasChangeFilter(section)) {
+			const activeFilters = [...(this.changeFilters.get(section) ?? [])];
+			const chip = header.createEl("button", {
+				cls: "git-sync-filter-chip",
+				attr: { type: "button", "aria-label": `Clear ${title.toLowerCase()} filter`, title: "Clear filter" },
+			});
+			chip.createSpan({ text: activeFilters.length === 1 ? activeFilters[0] : `${activeFilters.length} filters` });
+			const chipClose = chip.createSpan({ cls: "git-sync-filter-chip-close" });
+			setIcon(chipClose, "x");
+			chip.addEventListener("click", () => {
+				this.changeFilters.delete(section);
+				this.render();
+			});
+		}
 		const options = header.createEl("button", {
 			cls: "git-sync-section-action",
 			attr: { type: "button", "aria-label": `Filter and sort ${title.toLowerCase()}`, title: "Filter and sort", "aria-haspopup": "menu", "data-active": String(this.hasChangeFilter(section)) },
@@ -1172,6 +1241,15 @@ export class GitSyncView extends ItemView {
 			toolbar.createDiv({
 				cls: "git-sync-select-label",
 				text: selectedActionLoading ? `${section === "staged" ? "Unstaging" : "Staging"} selected…` : `${selectedInSection.length} selected`,
+			});
+			const invert = toolbar.createEl("button", {
+				cls: "git-sync-selection-action",
+				attr: { type: "button", "aria-label": "Invert selection", title: "Invert selection" },
+			});
+			setIcon(invert, "arrow-left-right");
+			invert.addEventListener("click", () => {
+				this.changeSelection.invert(visibleChanges);
+				this.render();
 			});
 			const clear = toolbar.createEl("button", {
 				cls: "git-sync-selection-action",
@@ -1538,16 +1616,30 @@ export class GitSyncView extends ItemView {
 
 	private showChangeMenu(change: ChangedFile, event: MouseEvent): void {
 		const menu = new Menu();
-		menu.addItem((item) => item.setTitle("Open file").setIcon("file").onClick(() => this.openChangedFile(change.path)));
+		menu.addItem((item) => item
+			.setTitle("Open file")
+			.setIcon("file")
+			.setDisabled(change.status === "Deleted")
+			.onClick(() => this.openChangedFile(change.path)));
+		menu.addItem((item) => item
+			.setTitle("View diff")
+			.setIcon("file-diff")
+			.onClick(() => void this.openFileDiff(change)));
 		menu.addItem((item) => item.setTitle("Copy path").setIcon("copy").onClick(() => void this.copyChangedPath(change.path)));
 		menu.addSeparator();
 		menu.addItem((item) => item
 			.setTitle(change.staged ? "Unstage" : "Stage")
 			.setIcon(change.staged ? "minus" : "plus")
 			.onClick(() => void this.toggleStage(change)));
-		menu.addItem((item) => item.setTitle("Add to gitignore").setIcon("file-minus").onClick(() => void this.ignoreChangedFile(change.path)));
 		menu.addItem((item) => item
-			.setTitle("Delete (git rm)")
+			.setTitle("Restore from index…")
+			.setIcon("rotate-ccw")
+			.setDisabled(change.status === "Untracked")
+			.onClick(() => this.confirmRestoreSelectedFromIndex([change])));
+		menu.addItem((item) => item.setTitle("Add to .gitignore").setIcon("file-minus").onClick(() => void this.ignoreChangedFile(change.path)));
+		menu.addSeparator();
+		menu.addItem((item) => item
+			.setTitle("Delete (git rm)…")
 			.setIcon("trash-2")
 			.setWarning(true)
 			.setDisabled(change.status === "Untracked")
@@ -1557,6 +1649,33 @@ export class GitSyncView extends ItemView {
 
 	private showFolderMenu(folder: ChangeTreeFolder, section: ChangeSection, event: MouseEvent): void {
 		const menu = new Menu();
+		const selectedCount = this.changeSelection.countSelected(folder.descendants);
+		const allSelected = selectedCount === folder.descendants.length && folder.descendants.length > 0;
+		menu.addItem((item) => item
+			.setTitle(allSelected ? "Clear folder selection" : "Select all in folder")
+			.setIcon(allSelected ? "square" : "check-square")
+			.onClick(() => {
+				this.changeSelection.setSelected(folder.descendants.map((change) => change.path), !allSelected);
+				this.render();
+			}));
+		if (selectedCount > 0 && selectedCount < folder.descendants.length) {
+			menu.addItem((item) => item
+				.setTitle("Invert folder selection")
+				.setIcon("arrow-left-right")
+				.onClick(() => {
+					this.changeSelection.invert(folder.descendants);
+					this.render();
+				}));
+		}
+		if (folder.folders.size > 0) {
+			menu.addItem((item) => item
+				.setTitle("Collapse subfolders")
+				.setIcon("chevron-right")
+				.onClick(() => {
+					this.collapseChildFolders(section, folder);
+					this.render();
+				}));
+		}
 		menu.addItem((item) => item
 			.setTitle("Copy folder path")
 			.setIcon("copy")
@@ -1565,10 +1684,16 @@ export class GitSyncView extends ItemView {
 		const unstage = section === "staged";
 		const stageable = folder.descendants.filter((change) => change.staged === unstage);
 		menu.addItem((item) => item
-			.setTitle(`${unstage ? "Unstage" : "Stage"} visible files in folder`)
+			.setTitle(`${unstage ? "Unstage" : "Stage"} visible files (${stageable.length})`)
 			.setIcon(unstage ? "minus" : "plus")
 			.setDisabled(this.committing || stageable.length === 0)
 			.onClick(() => void this.applyFolderStage(section, folder)));
+		const restorable = folder.descendants.filter((change) => change.status !== "Untracked");
+		menu.addItem((item) => item
+			.setTitle("Restore folder from index…")
+			.setIcon("rotate-ccw")
+			.setDisabled(this.committing || restorable.length === 0)
+			.onClick(() => this.confirmRestoreSelectedFromIndex(restorable)));
 		if (!unstage && folder.descendants.some((change) => change.status === "Untracked")) {
 			menu.addItem((item) => item
 				.setTitle("Add folder to .gitignore")
@@ -1642,6 +1767,26 @@ export class GitSyncView extends ItemView {
 
 	private openChangedFile(path: string): void {
 		this.app.workspace.openLinkText(this.vaultPathForChange(path), "", false);
+	}
+
+	private async openFileDiff(change: ChangedFile): Promise<void> {
+		try {
+			const mode = change.staged ? "staged" : "unstaged";
+			const files = await readDiff(this.app.vault.adapter, this.plugin.settings.repositoryPath, { mode, path: change.path });
+			const diff = files[0];
+			const label = change.staged ? "Staged diff (HEAD vs. index)" : "Unstaged diff (index vs. working copy)";
+			const patch = diff ? (diff.binary ? `Binary file changed: ${change.path}` : diff.patch) : "No differences.";
+			new FileDiffModal(this.app, change.path, label, patch).open();
+		} catch (error) {
+			new Notice(error instanceof Error ? error.message : "Unable to read file diff.");
+		}
+	}
+
+	private collapseChildFolders(section: ChangeSection, folder: ChangeTreeFolder): void {
+		for (const child of folder.folders.values()) {
+			this.collapsedChangeFolders.add(`${section}\u0000${child.path}`);
+			this.collapseChildFolders(section, child);
+		}
 	}
 
 	private async copyChangedPath(path: string): Promise<void> {
@@ -1767,11 +1912,17 @@ export class GitSyncView extends ItemView {
 		const bar = root.createDiv({ cls: "git-sync-bottom-bar git-sync-top-actions" });
 		const content = root.querySelector(".git-sync-content");
 		if (content) root.insertBefore(bar, content);
+		const allSelected = this.areAllChangesSelected();
 		const selectAll = bar.createEl("button", {
-			cls: "git-sync-bottom-action",
-			attr: { type: "button", "aria-label": "Select all changed files", title: "Select all" },
+			cls: allSelected ? "git-sync-bottom-action is-active" : "git-sync-bottom-action",
+			attr: {
+				type: "button",
+				"aria-label": allSelected ? "Deselect all changed files" : "Select all changed files",
+				"aria-pressed": String(allSelected),
+				title: allSelected ? "Deselect all" : "Select all",
+			},
 		});
-		setIcon(selectAll, "check-square");
+		setIcon(selectAll, allSelected ? "square" : "check-square");
 		selectAll.addEventListener("click", () => {
 			this.selectAllChanges();
 			this.render();
@@ -1800,40 +1951,158 @@ export class GitSyncView extends ItemView {
 
 		const more = bar.createEl("button", {
 			cls: "git-sync-bottom-action",
-			attr: { type: "button", "aria-label": "More repository actions", title: "More actions", "aria-haspopup": "menu" },
+			attr: { type: "button", "aria-label": `More ${this.activeTab.toLowerCase()} actions`, title: `More ${this.activeTab} actions`, "aria-haspopup": "menu" },
 		});
 		setIcon(more, "ellipsis");
-		more.addEventListener("click", (event) => {
-			const menu = new Menu();
-			menu.addItem((item) => item.setTitle("Fetch from remote").setIcon("cloud-download").onClick(() => void this.plugin.fetchRemote()));
-			menu.addItem((item) => item.setTitle("Select all changed files").setIcon("check-square").onClick(() => { this.selectAllChanges(); this.render(); }));
-			menu.addItem((item) => item.setTitle("Add or open repository…").setIcon("folder-plus").onClick(() => new RepositoryFolderModal(this.app, (path) => void this.addOrOpenRepository(path)).open()));
-			menu.addItem((item) => item.setTitle("Clone repository…").setIcon("download").onClick(() => new RepositoryFolderModal(this.app, (path) => this.openCloneRepositoryModal(path)).open()));
-			menu.addSeparator();
-			menu.addItem((item) => item.setTitle("Verify all file contents").setIcon("scan-search")
-				.onClick(() => void this.refreshRepositoryState("verify-contents", true, true)));
-			menu.addItem((item) => item.setTitle("Edit .gitignore").setIcon("file-text")
-				.onClick(() => void this.editGitignore()));
-			menu.addSeparator();
-			menu.addItem((item) => item.setTitle("Reset local branch to remote…").setIcon("download")
-				.onClick(() => this.plugin.forcePullRemote()));
-			menu.addItem((item) => item.setTitle("Force push to remote…").setIcon("upload")
-				.onClick(() => this.plugin.forcePushRemote()));
-			menu.showAtMouseEvent(event);
-		});
-		for (const [button, label] of [[selectAll, "Select"], [pull, "Pull"], [push, "Push"], [refresh, "Fetch"], [more, "More"]] as const) {
+		more.addEventListener("click", (event) => this.showPageOverflowMenu(event));
+		for (const [button, label] of [[selectAll, allSelected ? "Deselect" : "Select"], [pull, "Pull"], [push, "Push"], [refresh, "Fetch"], [more, "More"]] as const) {
 			button.createSpan({ cls: "git-sync-bottom-label", text: label });
 		}
 		const repositoryReady = this.repositoryState?.kind === "ready";
 		for (const action of Array.from(bar.querySelectorAll<HTMLButtonElement>("button"))) {
 			action.disabled = !repositoryReady;
 		}
+		selectAll.hidden = this.activeTab !== "Changes";
 		selectAll.disabled = !repositoryReady || !this.changes?.length;
+		if (this.activeTab === "Log") more.disabled = false;
 		return bar;
 	}
 
+	private areAllChangesSelected(): boolean {
+		return Boolean(this.changes?.length && this.changeSelection.countSelected(this.changes) === this.changes.length);
+	}
+
 	private selectAllChanges(): void {
-		this.changeSelection.selectAll(this.changes ?? []);
+		if (this.areAllChangesSelected()) this.changeSelection.clear();
+		else this.changeSelection.selectAll(this.changes ?? []);
+	}
+
+	private showPageOverflowMenu(event: MouseEvent): void {
+		const menu = new Menu();
+		if (this.activeTab === "Commits") {
+			this.populateCommitsOverflowMenu(menu);
+		} else if (this.activeTab === "Log") {
+			this.populateLogOverflowMenu(menu);
+		} else {
+			this.populateChangesOverflowMenu(menu);
+		}
+		menu.showAtMouseEvent(event);
+	}
+
+	private populateChangesOverflowMenu(menu: Menu): void {
+		const hasChanges = Boolean(this.changes?.length);
+		const allSelected = this.areAllChangesSelected();
+		menu.addItem((item) => item
+			.setTitle(allSelected ? "Deselect all changed files" : "Select all changed files")
+			.setIcon(allSelected ? "square" : "check-square")
+			.setDisabled(!hasChanges)
+			.onClick(() => { this.selectAllChanges(); this.render(); }));
+		menu.addItem((item) => item
+			.setTitle("Invert selection")
+			.setIcon("arrow-left-right")
+			.setDisabled(!hasChanges)
+			.onClick(() => {
+				this.changeSelection.invert(this.changes ?? []);
+				this.render();
+			}));
+		const allFolderKeys = this.collectAllFolderKeys();
+		const allCollapsed = allFolderKeys.length > 0 && allFolderKeys.every((key) => this.collapsedChangeFolders.has(key));
+		menu.addItem((item) => item
+			.setTitle(allCollapsed ? "Expand all folders" : "Collapse all folders")
+			.setIcon(allCollapsed ? "chevron-down" : "chevron-right")
+			.setDisabled(allFolderKeys.length === 0)
+			.onClick(() => {
+				if (allCollapsed) this.collapsedChangeFolders.clear();
+				else for (const key of allFolderKeys) this.collapsedChangeFolders.add(key);
+				this.render();
+			}));
+		menu.addItem((item) => item.setTitle("Fetch from remote").setIcon("cloud-download").onClick(() => void this.plugin.fetchRemote()));
+		menu.addSeparator();
+		menu.addItem((item) => item.setTitle("Verify all file contents").setIcon("scan-search")
+			.onClick(() => void this.refreshRepositoryState("verify-contents", true, true)));
+		menu.addItem((item) => item.setTitle("Edit .gitignore").setIcon("file-text")
+			.onClick(() => void this.editGitignore()));
+		menu.addSeparator();
+		this.addRepositoryAndForceMenuItems(menu);
+	}
+
+	private populateCommitsOverflowMenu(menu: Menu): void {
+		menu.addItem((item) => item.setTitle("Fetch remote history").setIcon("cloud-download").onClick(() => void this.plugin.fetchRemote()));
+		menu.addItem((item) => item.setTitle("Reload commit history cache").setIcon("refresh-cw").onClick(() => {
+			const repositoryPath = this.plugin.settings.repositoryPath.trim();
+			clearRepositoryHistoryCache(this.app.vault.adapter, repositoryPath);
+			this.commitChangesCache.clear();
+			this.commits = null;
+			this.remoteCommits = null;
+			this.render();
+			void this.loadCommitHistories("reload-history-cache");
+		}));
+		const headOid = this.selectedCommitOid ?? (this.commitSource === "local" ? this.commits?.[0]?.oid : this.remoteCommits?.[0]?.oid) ?? (this.repositoryState?.kind === "ready" ? this.repositoryState.head : null);
+		menu.addItem((item) => item
+			.setTitle(this.selectedCommitOid ? "Copy selected commit hash" : "Copy HEAD commit hash")
+			.setIcon("copy")
+			.setDisabled(!headOid)
+			.onClick(() => {
+				if (!headOid) return;
+				void navigator.clipboard.writeText(headOid).then(() => new Notice("Commit hash copied."), () => new Notice("Unable to copy commit hash."));
+			}));
+		menu.addSeparator();
+		menu.addItem((item) => item.setTitle("Manage branches…").setIcon("git-branch").onClick(() => void this.openBranchManager()));
+		this.addRepositoryAndForceMenuItems(menu);
+	}
+
+	private populateLogOverflowMenu(menu: Menu): void {
+		const addLevelFilter = (label: string, level: ActivityLevel | "ALL") => {
+			menu.addItem((item) => item
+				.setTitle(label)
+				.setIcon("list-filter")
+				.setChecked(this.activityLevelFilter === level)
+				.onClick(() => {
+					this.activityLevelFilter = level;
+					this.render();
+				}));
+		};
+		addLevelFilter("Filter level: All levels", "ALL");
+		addLevelFilter("Show only Errors", "ERROR");
+		addLevelFilter("Show only Metrics", "METRIC");
+		menu.addSeparator();
+		menu.addItem((item) => item.setTitle("Copy visible log entries").setIcon("copy").onClick(() => {
+			const allEntries = this.plugin.getActivity();
+			const filtered = this.activityLevelFilter === "ALL" ? allEntries : allEntries.filter((entry) => entry.level === this.activityLevelFilter);
+			const text = filtered.slice(0, this.activityVisibleCount).map(serializeActivityEntry).join("\n");
+			void navigator.clipboard.writeText(text).then(() => new Notice("Log entries copied."), () => new Notice("Unable to copy log entries."));
+		}));
+		menu.addItem((item) => item.setTitle("Export activity.log to vault…").setIcon("download").onClick(() => {
+			void this.plugin.exportActivityLogToVault().then((path) => new Notice(`Exported activity log to ${path}.`), () => new Notice("Unable to export activity log."));
+		}));
+		menu.addSeparator();
+		menu.addItem((item) => item.setTitle("Clear activity log…").setIcon("trash-2").setWarning(true).onClick(() => {
+			new ConfirmActionModal(this.app, "Clear activity log?", "This clears the recorded Git Sync activity history.", () => {
+				void this.plugin.clearActivityLog().then(() => { this.render(); new Notice("Activity log cleared."); });
+			}, "Clear log").open();
+		}));
+	}
+
+	private addRepositoryAndForceMenuItems(menu: Menu): void {
+		menu.addItem((item) => item.setTitle("Add or open repository…").setIcon("folder-plus").onClick(() => new RepositoryFolderModal(this.app, (path) => void this.addOrOpenRepository(path)).open()));
+		menu.addItem((item) => item.setTitle("Clone repository…").setIcon("download").onClick(() => new RepositoryFolderModal(this.app, (path) => this.openCloneRepositoryModal(path)).open()));
+		menu.addSeparator();
+		menu.addItem((item) => item.setTitle("Reset local branch to remote…").setIcon("download").setWarning(true).onClick(() => this.plugin.forcePullRemote()));
+		menu.addItem((item) => item.setTitle("Force push to remote…").setIcon("upload").setWarning(true).onClick(() => this.plugin.forcePushRemote()));
+	}
+
+	private collectAllFolderKeys(): string[] {
+		const keys = new Set<string>();
+		for (const change of this.changes ?? []) {
+			const section: ChangeSection = change.staged ? "staged" : "uncommitted";
+			const parts = change.path.split("/").filter(Boolean).slice(0, -1);
+			let folderPath = "";
+			for (const part of parts) {
+				folderPath = folderPath ? `${folderPath}/${part}` : part;
+				keys.add(`${section}\u0000${folderPath}`);
+			}
+		}
+		return [...keys];
 	}
 
 	private async applyAllStage(unstage: boolean): Promise<void> {
@@ -1935,6 +2204,10 @@ export class GitSyncView extends ItemView {
 	private applyKnownStagingState(changes: ChangedFile[], staged: boolean): void {
 		this.changes = applyStagingToSnapshot(this.changes, changes, staged);
 		this.changesError = null;
+		const repositoryPath = this.plugin.settings.repositoryPath.trim();
+		if (this.changes && !this.changesPreviewOnly && repositoryPath) {
+			cacheChangesSnapshot(this.app.vault.adapter, repositoryPath, this.changes);
+		}
 		this.updateChangesContent();
 	}
 
@@ -2049,8 +2322,11 @@ export class GitSyncView extends ItemView {
 	markChangesRefreshRequired(reason: string): void {
 		this.changesRefreshRequired = true;
 		this.changes = null;
+		this.changesPreviewOnly = false;
 		this.changesError = null;
 		this.changeSelection.clear();
+		const repositoryPath = this.plugin.settings.repositoryPath.trim();
+		if (repositoryPath) clearChangesSnapshotCache(this.app.vault.adapter, repositoryPath);
 		this.render();
 	}
 
@@ -2092,13 +2368,14 @@ export class GitSyncView extends ItemView {
 	}
 
 	private readChangesForRefresh(repositoryPath: string, reason: string, filepaths?: string[], forceVerify = false): Promise<ChangedFile[]> {
-		// Only the initial scan reuses Obsidian's loaded note metadata. Explicit
-		// refreshes, targeted updates, and Git mutations keep fresh filesystem reads.
+		// Reuse Obsidian's live in-memory Vault metadata for full scans unless
+		// explicit content verification (forceVerify) is requested.
 		const loadedStats = new Map<string, Stat>();
-		if (reason === "view-open" && !forceVerify) {
+		if (!forceVerify && !filepaths) {
 			for (const file of this.app.vault.getAllLoadedFiles()) {
-				if (file instanceof TFile) loadedStats.set(file.path, { type: "file", ...file.stat });
-				else if (file instanceof TFolder) loadedStats.set(file.path || ".", { type: "folder", size: 0, ctime: 0, mtime: 0 });
+				const cleanPath = file.path.replace(/^\/+|\/+$/g, "");
+				if (file instanceof TFile && cleanPath) loadedStats.set(cleanPath, { type: "file", ...file.stat });
+				else if (file instanceof TFolder) loadedStats.set(cleanPath || ".", { type: "folder", size: 0, ctime: 0, mtime: 0 });
 			}
 		}
 		return readChanges(this.app.vault.adapter, repositoryPath, filepaths, (metrics) => {
@@ -2126,6 +2403,8 @@ export class GitSyncView extends ItemView {
 			const changes = await this.readChangesForRefresh(repositoryPath, reason);
 			if (generation !== this.refreshGeneration) return;
 			this.changes = changes;
+			this.changesPreviewOnly = false;
+			cacheChangesSnapshot(this.app.vault.adapter, repositoryPath, changes);
 			this.changesRefreshRequired = false;
 			this.changesError = null;
 			const availablePaths = new Set(changes.map((change) => change.path));
@@ -2133,6 +2412,7 @@ export class GitSyncView extends ItemView {
 		} catch (error) {
 			if (generation !== this.refreshGeneration) return;
 			this.changes = null;
+			this.changesPreviewOnly = false;
 			this.changesError = error instanceof Error ? error.message : "Unable to read local changes.";
 		} finally {
 			if (generation === this.refreshGeneration) {
@@ -2183,6 +2463,10 @@ export class GitSyncView extends ItemView {
 	private applyKnownChangeUpdates(affectedPaths: string[], updates: ChangedFile[]): void {
 		this.changes = replaceChangedPaths(this.changes, affectedPaths, updates);
 		this.changesError = null;
+		const repositoryPath = this.plugin.settings.repositoryPath.trim();
+		if (this.changes && !this.changesPreviewOnly && repositoryPath) {
+			cacheChangesSnapshot(this.app.vault.adapter, repositoryPath, this.changes);
+		}
 		const availablePaths = new Set(this.changes.map((change) => change.path));
 		this.changeSelection.retainAvailablePaths(availablePaths);
 		this.updateChangesContent();
@@ -2241,9 +2525,13 @@ export class GitSyncView extends ItemView {
 	}
 
 	private renderActivity(content: HTMLElement): void {
+		const allEntries = this.plugin.getActivity();
+		const filtered = this.activityLevelFilter === "ALL"
+			? allEntries
+			: allEntries.filter((entry) => entry.level === this.activityLevelFilter);
 		renderActivityPanel(
 			content,
-			this.plugin.getActivity(),
+			filtered,
 			this.activityVisibleCount,
 			() => {
 				this.activityVisibleCount += ACTIVITY_PAGE_SIZE;
