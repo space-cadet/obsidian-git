@@ -46,6 +46,8 @@ export interface RemoteRepositoryOptions {
 	onPhase?: (phase: string) => void;
 	onProgress?: (event: RemoteProgressEvent) => void | Promise<void>;
 	onMessage?: (message: string) => void | Promise<void>;
+	/** A condition the user should know about that does not stop the operation. */
+	onNotice?: (message: string) => void;
 }
 
 export async function testRemoteConnection(
@@ -363,6 +365,7 @@ async function prepareRemote(options: RemoteRepositoryOptions): Promise<{
 		diagnostic(options, `Remote setup: added origin for ${url}.`);
 	} else if (origin.url !== url) {
 		diagnostic(options, `Remote setup: kept existing origin ${origin.url}; this operation uses the URL configured in Git Sync.`);
+		options.onNotice?.(`The "origin" saved in .git/config is ${redactRemoteText(origin.url)}, but Git Sync is using ${redactRemoteText(url)} from its settings. Other Git tools in this folder still use the saved origin.`);
 	}
 	return { fs, dir, url, branch };
 }
@@ -411,9 +414,10 @@ async function listDirectory(adapter: DataAdapter, path: string): Promise<{ file
 	}
 }
 
-function authCallback(credential: RemoteCredential | null): (url: string, auth: git.GitAuth) => git.GitAuth {
+/** Pasted credentials often carry stray whitespace; the saved copy is trimmed, so use the same value here. */
+export function authCallback(credential: RemoteCredential | null): (url: string, auth: git.GitAuth) => git.GitAuth {
 	return (_url, auth) => credential
-		? { ...auth, username: credential.username, password: credential.token }
+		? { ...auth, username: credential.username.trim(), password: credential.token.trim() }
 		: auth;
 }
 

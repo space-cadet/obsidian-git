@@ -107,6 +107,10 @@ export class RemoteOperationController {
 				email: settings.authorEmail.trim(),
 			},
 			onDiagnostic: (message: string) => this.host.recordActivity(message, "DEBUG"),
+			onNotice: (message: string) => {
+				this.host.recordActivity(message, "INFO");
+				progressModal?.addRemoteMessage(message);
+			},
 			onPhase: progressModal
 				? (phase: string) => progressModal.setPhase(phase)
 				: undefined,
