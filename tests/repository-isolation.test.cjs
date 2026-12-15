@@ -187,3 +187,51 @@ test("integration commit notifies the plugin so an open Changes list is refreshe
 	assert.equal(result.success, true);
 	assert.deepEqual(notified, [[".", "commit"]]);
 });
+
+test("untracked files do not block branch creation or switching and are left in place", async () => {
+	const adapter = new MemoryAdapter();
+	await adapter.write("note.md", "main version\n");
+	await initializeRepository(adapter, ".");
+	await stageFile(adapter, ".", "note.md");
+	await commitChanges(adapter, ".", "initial", { name: "Test", email: "test@example.com" });
+	await createAndSwitchLocalBranch(adapter, ".", "other");
+	await switchLocalBranch(adapter, ".", "main");
+
+	await adapter.write("scratch.md", "unrelated, never added\n");
+	await createAndSwitchLocalBranch(adapter, ".", "feature");
+	assert.equal((await inspectLocalRepository(adapter, ".")).branch, "feature");
+	await switchLocalBranch(adapter, ".", "other");
+	assert.equal((await inspectLocalRepository(adapter, ".")).branch, "other");
+	assert.equal(await adapter.read("scratch.md"), "unrelated, never added\n");
+});
+
+test("an untracked file that the target branch would overwrite still stops the switch and survives", async () => {
+	const adapter = new MemoryAdapter();
+	await adapter.write("note.md", "main version\n");
+	await initializeRepository(adapter, ".");
+	await stageFile(adapter, ".", "note.md");
+	await commitChanges(adapter, ".", "initial", { name: "Test", email: "test@example.com" });
+	await createAndSwitchLocalBranch(adapter, ".", "other");
+	await adapter.write("clash.md", "committed on other\n");
+	await stageFile(adapter, ".", "clash.md");
+	await commitChanges(adapter, ".", "add clash", { name: "Test", email: "test@example.com" });
+	await switchLocalBranch(adapter, ".", "main");
+	assert.equal(await adapter.exists("clash.md"), false);
+
+	await adapter.write("clash.md", "my own untracked work\n");
+	await assert.rejects(switchLocalBranch(adapter, ".", "other"));
+	assert.equal(await adapter.read("clash.md"), "my own untracked work\n");
+	assert.equal((await inspectLocalRepository(adapter, ".")).branch, "main");
+});
+
+test("changes to tracked files and staged additions still block branch creation", async () => {
+	const adapter = new MemoryAdapter();
+	await adapter.write("note.md", "main version\n");
+	await initializeRepository(adapter, ".");
+	await stageFile(adapter, ".", "note.md");
+	await commitChanges(adapter, ".", "initial", { name: "Test", email: "test@example.com" });
+	await adapter.write("added.md", "new and staged\n");
+	await stageFile(adapter, ".", "added.md");
+	await assert.rejects(createAndSwitchLocalBranch(adapter, ".", "feature"), /tracked files before creating a branch/);
+	assert.equal((await inspectLocalRepository(adapter, ".")).branch, "main");
+});

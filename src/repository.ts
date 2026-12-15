@@ -140,8 +140,7 @@ export async function switchLocalBranch(
 		const dir = normalizedRepositoryPath(repositoryPath);
 		const fs = new ObsidianGitFs(adapter, dir);
 		if (await git.currentBranch({ fs, dir, fullname: false }) === branch) return;
-		const changes = await readChanges(adapter, repositoryPath);
-		if (changes.length > 0) throw new Error("Commit or discard local changes before switching branches.");
+		await assertNoTrackedChanges(adapter, repositoryPath, "switching branches");
 		invalidateRepositorySnapshot(repositoryPath);
 		try {
 			await git.checkout({ fs, dir, ref: branch });
@@ -159,8 +158,7 @@ export async function createAndSwitchLocalBranch(
 	return repositoryMutationCoordinator.run(repositoryPath, async () => {
 		const branch = branchName.trim();
 		if (!branch) throw new Error("Enter a branch name.");
-		const changes = await readChanges(adapter, repositoryPath);
-		if (changes.length > 0) throw new Error("Commit or discard local changes before creating a branch.");
+		await assertNoTrackedChanges(adapter, repositoryPath, "creating a branch");
 		invalidateRepositorySnapshot(repositoryPath);
 		try {
 			await git.branch({
@@ -173,6 +171,16 @@ export async function createAndSwitchLocalBranch(
 			invalidateRepositorySnapshot(repositoryPath);
 		}
 	});
+}
+
+/**
+ * Untracked files do not stop Git from switching branches, and a file the target
+ * branch would overwrite is rejected by checkout itself, so only changes to
+ * tracked files block the switch.
+ */
+async function assertNoTrackedChanges(adapter: DataAdapter, repositoryPath: string, action: string): Promise<void> {
+	const changes = (await readChanges(adapter, repositoryPath)).filter((change) => change.status !== "Untracked");
+	if (changes.length > 0) throw new Error(`Commit or discard changes to tracked files before ${action}.`);
 }
 
 export async function readChanges(
