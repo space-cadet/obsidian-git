@@ -1,5 +1,7 @@
 import { App, Notice, PluginSettingTab, Setting, setIcon } from "obsidian";
 import type GitSyncPlugin from "./main";
+import { ConfirmActionModal } from "./dialogs";
+import { checkIndexHealth, findLatestIndexBackup, rebuildIndexFromHead, restoreLatestIndexBackup } from "./IndexRepair";
 
 export class GitSyncSettingTab extends PluginSettingTab {
 	private readonly plugin: GitSyncPlugin;
@@ -222,6 +224,8 @@ export class GitSyncSettingTab extends PluginSettingTab {
 		});
 		this.plugin.setSettingsSaveIndicator(saveStatus);
 
+		this.renderIndexRepair(containerEl);
+
 		containerEl.createEl("h3", { text: "Plugin data" });
 		containerEl.createEl("p", {
 			text: "Export or import versioned settings and activity data. Remote credentials stay in Obsidian SecretStorage and are never included.",
@@ -262,6 +266,85 @@ export class GitSyncSettingTab extends PluginSettingTab {
 			.addButton((button) => button
 				.setButtonText("Import JSON")
 				.onClick(() => chooseImportFile(this.plugin)));
+	}
+
+	private renderIndexRepair(containerEl: HTMLElement): void {
+		const run = async (button: { setDisabled(value: boolean): unknown; setButtonText(value: string): unknown }, busy: string, idle: string, task: () => Promise<void>): Promise<void> => {
+			button.setDisabled(true);
+			button.setButtonText(busy);
+			try {
+				await task();
+			} catch (error) {
+				const detail = error instanceof Error ? error.message : "Unknown error";
+				this.plugin.recordActivity(`Index repair: ${detail}`, "ERROR");
+				new Notice(detail);
+			} finally {
+				button.setButtonText(idle);
+				button.setDisabled(false);
+			}
+		};
+		const repository = (): string => this.plugin.settings.repositoryPath;
+		const label = (): string => repository() === "." ? "the vault root" : repository();
+		const adapter = () => this.app.vault.adapter;
+
+		containerEl.createEl("h3", { text: "Repository repair" });
+		containerEl.createEl("p", {
+			text: "Use these only if Git Sync reports an unreadable or empty Git index for the selected repository. Working files and commits are never changed.",
+			cls: "setting-item-description",
+		});
+		new Setting(containerEl)
+			.setName("Check Git index")
+			.setDesc("Reads the index of the selected repository and reports whether it is usable.")
+			.addButton((button) => button.setButtonText("Check index").onClick(() => run(button, "Checking…", "Check index", async () => {
+				const health = await checkIndexHealth(adapter(), repository());
+				new Notice(health.state === "healthy"
+					? `The Git index for ${label()} is healthy.`
+					: `The Git index for ${label()} is ${health.state}${health.reason ? `: ${health.reason.split("\n")[0]}` : "."}`);
+			})));
+		new Setting(containerEl)
+			.setName("Rebuild index from HEAD")
+			.setDesc("Replaces a missing, empty or unreadable index with one that matches the last commit. Files you had staged but not committed show as unstaged changes afterwards. The old index is saved inside .git first.")
+			.addButton((button) => button.setButtonText("Rebuild index…").setWarning().onClick(() => {
+				new ConfirmActionModal(
+					this.app,
+					"Rebuild the Git index?",
+					`In ${label()}, rebuild .git/index from the last commit. Staged selections are lost; working files and commits stay as they are. A backup of the current index is kept in .git.`,
+					() => void run(button, "Rebuilding…", "Rebuild index…", async () => {
+						const root = repository();
+						const result = await rebuildIndexFromHead(adapter(), root);
+						this.plugin.recordActivity(`Rebuilt the Git index for ${root || "."} from HEAD (${result.trackedFiles} tracked files${result.backupFilename ? `; backup ${result.backupFilename}` : ""}).`);
+						new Notice(`Git index rebuilt (${result.trackedFiles} tracked files).`);
+						this.plugin.refreshViews("index-repair");
+					}),
+					"Rebuild index",
+				).open();
+			}));
+		new Setting(containerEl)
+			.setName("Restore latest index backup")
+			.setDesc("Puts back the newest backup made by a rebuild. The index being replaced is saved first.")
+			.addButton((button) => button.setButtonText("Restore backup…").setWarning().onClick(() => void run(button, "Looking…", "Restore backup…", async () => {
+				const backup = await findLatestIndexBackup(adapter(), repository());
+				if (!backup) {
+					new Notice(`No index backup was found for ${label()}.`);
+					return;
+				}
+				if (!backup.validFormat) {
+					new Notice(`The newest backup (${backup.filename}) is not a valid Git index.`);
+					return;
+				}
+				new ConfirmActionModal(
+					this.app,
+					"Restore the index backup?",
+					`In ${label()}, replace the current index with ${backup.filename} (${backup.size} bytes). The current index is saved first.`,
+					() => void run(button, "Restoring…", "Restore backup…", async () => {
+						const restored = await restoreLatestIndexBackup(adapter(), repository());
+						this.plugin.recordActivity(`Restored Git index backup ${restored} for ${repository() || "."}.`);
+						new Notice(`Restored ${restored}.`);
+						this.plugin.refreshViews("index-repair");
+					}),
+					"Restore backup",
+				).open();
+			})));
 	}
 }
 
