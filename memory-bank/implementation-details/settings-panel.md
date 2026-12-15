@@ -42,3 +42,7 @@ basic configuration workflow requires them.
 Settings are registered and the sidebar opens the plugin tab directly. The
 repository, remote, branch, updater, auto-save, validation, and credential
 visibility controls are implemented. The user verified the pushed build.
+
+## 2026-12-15 Repository repair and import safety
+
+Settings gains a "Repository repair" section for the selected repository: Check index, Rebuild index from HEAD (confirmation, backup kept in `.git`) and Restore latest index backup. Plugin data import now shows any remote URL the file adds or changes, and credential references from a file are accepted only in this plugin's own formats. Installed-host behaviour is unchecked.

@@ -1,6 +1,13 @@
 # Active Context
 
-*Last Updated: 2026-11-29 14:32:06 IST*
+*Last Updated: 2026-12-15 23:18:27 IST*
+
+## 2026-12-15 23:18 IST — Branch review, fixes and PR preparation
+
+- `codex/main-ts-modularity` (20 commits ahead of `main`, 0 behind) was reviewed end to end. Added: racy-clean scan fix (T3), discard changes (T4f), index check/rebuild/restore (T3), and fixes for four verified review findings (imported credential references, stale Changes after integration commit/pull/push, lost metadata requests in the Changes store, stale operation settings). 134 tests, type check and build pass.
+- Not verified anywhere: installed Obsidian, Android beyond the single earlier vault, iOS, network remote operations, the new discard and Repository repair UI. Four review nits remain open (see T16).
+- Merge-pull: staged plan in T16 (clean merge that aborts on conflict first). `GitSyncView.ts` extraction deferred to a change after this merges.
+- Next: push, open the PR (user requested both), smoke-test the new UI on desktop, then T16e stage 1.
 
 ## 2026-11-29 14:32 IST — Scanner correctness and refresh rewrite
 

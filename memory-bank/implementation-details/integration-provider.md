@@ -1,7 +1,7 @@
 # Integration Provider API
 
 *Created: 2026-09-18*
-*Last Updated: 2026-09-30 09:33 IST*
+*Last Updated: 2026-12-15 23:18:27 IST*
 
 ## Overview
 
@@ -82,3 +82,7 @@ show, blame, reflog, stash, clean, branch, fetch, remote, tag, and conflict
 resolution are not implemented yet. Note snapshots, per-note history,
 note-aware commits, folder-scoped actions, ignore defaults, rendered wiki-link
 diffs, and pre-commit link checks also remain open product work.
+
+## 2026-12-15 Refresh after write tools
+
+`git.stage`, `git.unstage` and `git.restore` call `refreshIntegrationStage`, which reconciles the touched paths. `git.commit`, `git.pull` and `git.push` now call `refreshIntegrationRepository(repositoryPath, kind)`: commit and pull run a full refresh of that repository's Changes store, push refreshes only open remote-history views. A repository whose store was never opened is left alone, so an agent working in a closed repository does not trigger a scan. Discard-from-HEAD is not a provider capability.

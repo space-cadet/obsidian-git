@@ -1,6 +1,6 @@
 # T4: Changes Panel
 
-*Last Updated: 2026-10-31 14:07:57 IST*
+*Last Updated: 2026-12-15 23:18:27 IST*
 
 ## Purpose
 
@@ -104,3 +104,7 @@ record full Android workflow acceptance.
 The initial Android scan was measured at 25.4 seconds, then 14.9 seconds, then 10.4 seconds in successive builds. The latest pass reused Obsidian-loaded file and folder metadata, shared Git tree reads, and pruned ignored paths before filesystem metadata checks. Requests fell from 3,326 to 353, and the scan still returned the same seven changes as an explicit refresh. An explicit refresh separately took 26.8 seconds. These are single-vault observations, not acceptance for larger repositories.
 
 A focused redesign remains necessary. The current read waits for a full status walk, so it scales with repository contents. Plan a repository-scoped Changes state and scanning owner that reconciles saved state at startup, updates known paths after vault events and Git operations, and falls back to a full authoritative scan when state is uncertain. Keep the previous list visible while checking. Preserve staged/index distinctions, deleted and hidden files, ignore rules, changes made while Obsidian was closed, nested repository boundaries, and repository-switch generation checks. Add timing acceptance for startup, one-file edits, explicit refresh, and larger repositories before claiming the performance issue resolved.
+
+## 2026-12-15 Request merging and discard
+
+`RepositoryChangesStore` keeps one pending request. Merge rules: verify beats everything; full/open absorb the rest; two paths requests union their paths; a metadata request combined with a paths request becomes a paths request that also inspects the repository (`inspect: true`), so a new HEAD or branch is noticed and Changes is marked as requiring refresh. Discard changes (T4f) is offered from the file menu, folder menu and selection toolbar behind a confirmation; tracked files return to HEAD (working copy and index), untracked files go to the trash, staged additions are refused (use Unstage).
