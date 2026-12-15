@@ -1,5 +1,13 @@
 # Error Log
 
+## 2026-11-28
+
+- **Packed HEAD object missing during status read**: the filesystem bridge's
+  metadata filter hid `.git/objects/pack`, so Git could not find the HEAD object
+  after its loose copy was removed. Status reads now expose pack/index entries
+  inside Git metadata, and a regression test verifies the packed-object case
+  (T3).
+
 ## 2026-09-18
 
 - **Deleted-file staging (`NotFoundError`)**: `git.add` lstats the workdir

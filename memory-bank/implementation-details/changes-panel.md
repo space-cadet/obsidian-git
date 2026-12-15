@@ -1,6 +1,6 @@
 # T4: Changes Panel
 
-*Last Updated: 2026-09-30 09:34:50 IST*
+*Last Updated: 2026-12-15 23:18:27 IST*
 
 ## Purpose
 
@@ -40,6 +40,11 @@ the resulting clean state.
   counts, collapsible headers, selection controls, and icon actions.
 - Desktop Cmd/Ctrl-click, Shift-click ranges, mobile long-press dragging,
   per-section status filters/sorts, and file overflow actions are implemented.
+- `src/ChangeSelection.ts` owns selected paths and per-section range anchors;
+  `GitSyncView` handles gestures, visible folder selection, staging, and refresh
+  reconciliation.
+- `src/ChangeListState.ts` contains pure snapshot updates after staging and
+  path-scoped refreshes; `GitSyncView` owns the current snapshot and async reads.
 - Changed files render in a collapsible folder tree inside their Staged or
   Uncommitted Changes section. Folder selection adds or removes its descendant
   changed-file paths in the existing selection set; a mixed selection uses a
@@ -80,3 +85,26 @@ paths through `git.remove`, including individual and bulk Changes actions.
 The folder-tree and integration-stage refresh implementations passed
 `pnpm build` with host access. Installed desktop and mobile visual acceptance,
 and live integration staging in Obsidian, remain open.
+
+## 2026-11-28 Mobile controls and refresh
+
+The compact mobile layout keeps repository actions above the file list and
+provides direct Stage/Unstage shortcuts on file rows and folder groups. The
+fixed bottom toolbar was removed to reclaim viewport space. Full refresh no
+longer abandons work when Obsidian temporarily detaches the sidebar DOM; the
+refresh generation still rejects stale repository results.
+
+The user saw “Changes need refreshing” during the remote-cache flow. Its exact
+trigger and relationship to repeated Remote history loads remain unresolved.
+The current Android install was reloaded successfully, but this does not yet
+record full Android workflow acceptance.
+
+## 2026-11-28 Status scan performance and redesign
+
+The initial Android scan was measured at 25.4 seconds, then 14.9 seconds, then 10.4 seconds in successive builds. The latest pass reused Obsidian-loaded file and folder metadata, shared Git tree reads, and pruned ignored paths before filesystem metadata checks. Requests fell from 3,326 to 353, and the scan still returned the same seven changes as an explicit refresh. An explicit refresh separately took 26.8 seconds. These are single-vault observations, not acceptance for larger repositories.
+
+A focused redesign remains necessary. The current read waits for a full status walk, so it scales with repository contents. Plan a repository-scoped Changes state and scanning owner that reconciles saved state at startup, updates known paths after vault events and Git operations, and falls back to a full authoritative scan when state is uncertain. Keep the previous list visible while checking. Preserve staged/index distinctions, deleted and hidden files, ignore rules, changes made while Obsidian was closed, nested repository boundaries, and repository-switch generation checks. Add timing acceptance for startup, one-file edits, explicit refresh, and larger repositories before claiming the performance issue resolved.
+
+## 2026-12-15 Request merging and discard
+
+`RepositoryChangesStore` keeps one pending request. Merge rules: verify beats everything; full/open absorb the rest; two paths requests union their paths; a metadata request combined with a paths request becomes a paths request that also inspects the repository (`inspect: true`), so a new HEAD or branch is noticed and Changes is marked as requiring refresh. Discard changes (T4f) is offered from the file menu, folder menu and selection toolbar behind a confirmation; tracked files return to HEAD (working copy and index), untracked files go to the trash, staged additions are refused (use Unstage).

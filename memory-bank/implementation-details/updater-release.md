@@ -41,3 +41,10 @@ are retained because the release workflow publishes both release types.
 
 The updater identifies a valid update, installs it without corrupting the
 plugin, and leaves the previous version recoverable after failure.
+
+## 2026-11-28 device attempt
+
+The updater's GitHub API request hit the unauthenticated rate limit. The
+working build was installed directly in the Android vault plugin folder and
+Obsidian was fully reloaded. This did not exercise updater installation or
+rollback; no updater source change was made.

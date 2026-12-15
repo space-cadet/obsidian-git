@@ -1,6 +1,6 @@
 # Latency Investigation and Tuning
 
-*Last Updated: 2026-09-30 12:54:30 IST*
+*Last Updated: 2026-11-29 14:32:06 IST*
 
 *Last Updated: 2026-09-07 05:21:33 IST*
 
@@ -110,7 +110,7 @@ Initial view open and repository refreshes from the Changes tab inspect the
 repository and read the complete Changes status, but defer commit history.
 Opening the Commits tab loads local and remote history on demand. Refreshes
 while Commits is active still reload both histories. Each history query starts
-at 100 entries and requests one extra entry to determine whether another page
+at 30 entries and requests one extra entry to determine whether another page
 exists.
 
 The full status read remains authoritative for discovering unknown
@@ -210,3 +210,41 @@ across the whole vault.
 - `f66ccd2`, `a62f427` — staging/index batching and Push scan removal.
 - `8bbd5ce`, `99361f6`, `574633a` — truthful remote phases and deferred/manual
   Changes refresh policy.
+
+## 2026-11-28 refresh and history-cache work
+
+- Full Changes refresh no longer exits just because Obsidian temporarily
+  detached the sidebar DOM. Independent generation counters prevent remote
+  history refreshes from invalidating a full repository refresh.
+- Commit history uses a bounded persistent metadata cache and a 30-commit page.
+  It can show a cached preview while validating the current ref; commit file
+  lists are retained separately and loaded lazily.
+- One Android observation after the refresh fix was about 22 seconds for 67
+  changed paths. This is a single device observation, not a controlled
+  before/after benchmark.
+- The user continues to see Remote history reload each time the source is
+  revisited, despite the cache. Its trigger is unresolved. Also investigate the
+  “Changes need refreshing” prompt seen during the remote-cache flow.
+
+## 2026-11-28 Changes scan follow-up
+
+Successive Android builds reduced initial Changes scan time from 25.4 seconds to 14.9 seconds and then 10.4 seconds. The latest scan made 353 metadata requests, down from 3,326, and returned seven files matching an explicit refresh. A separate explicit refresh still took 26.8 seconds. The counts and times are observations from typora-notes on a OnePlus Nord 4; they are not a controlled large-repository benchmark.
+
+The next performance step is a repository-scoped state and reconciliation component with path updates for known events and an authoritative full-scan fallback. Preserve existing freshness semantics and measure startup, single-file changes, external edits while closed, explicit refresh, and repository sizes beyond this vault.
+
+## 2026-11-29 FastStatusScanner and ChangesSnapshotCache
+
+- Added `src/ChangesSnapshotCache.ts` to hydrate the saved `ChangedFile[]` preview immediately on `view-open` while reconciling in the background, and to persist the `HEAD`-vs-index delta (`headDelta`) across restarts.
+- Added `src/FastStatusScanner.ts` with cached immutable `HEAD` trees, direct `.git/index` v2/v3 binary parsing, compiled `.gitignore` ancestor/`dir/*` pruning, parallel 32-way traversal, and `loadedStats` shortcut with root/tracked dotfile checks while preserving `VerifiedHashCache` safeguards.
+- Synthetic 2,000-note benchmark dropped from `596 ms` to `25.8 ms`–`39.5 ms`.
+- Android (`CPH2661`, `typora-notes` vault) cold startup scan dropped from `11,486 ms` (`205` directory lists, `229` boundary checks) to `2,407 ms` (`1` directory list, `4` boundary checks).
+
+## 2026-11-29 corrected scanner and native metadata
+
+The earlier 2.4-second scanner omitted hidden-file discovery and mishandled ignore rules; it is not a correctness-equivalent benchmark. The corrected scanner uses one filesystem inventory and directory-scoped ignore matchers. Explicit refresh uses fresh metadata; verification also bypasses hash shortcuts.
+
+A user-reported slow refresh was confirmed at 15.584 seconds, with 2,831 stat calls despite 2,494 verified hash hits. DirectoryMetadata now retains fresh size/mtime/ctime from Capacitor readdir through the adapter queue, rather than discarding them and issuing individual stats. Runtime checks and public-API fallback handle incompatible adapters. Nested repository detection uses the listing itself.
+
+The metadata optimization produced 2.818/3.088-second manual refreshes with three/two separate stats. After the store rewrite, startup took 3.365 seconds; final consecutive manual calls took 3.290/3.255 seconds including view completion (Activity totals 3.251/3.197 seconds). An earlier final-build run took 4.806 seconds. Targeted refresh took 0.656 seconds including view completion. Full scans retained 205 directory listings and found the same 10 changed files. These are single-vault device observations, not controlled scaling results.
+
+RepositoryChangesStore owns full/path/verification requests, previews, event reconciliation and background timing. Tests cover stale results/errors, overlapping scopes, subtree invalidation and partial-stage commits. Larger-repository and closed-app/external-edit device acceptance remain follow-ups.
