@@ -489,6 +489,80 @@ export async function restoreFilesFromIndex(
 	});
 }
 
+export interface DiscardResult {
+	/** Tracked files reset to their HEAD version (working copy and index). */
+	restored: string[];
+	/** Untracked files moved to the trash. */
+	trashed: string[];
+}
+
+/**
+ * Discards local changes the way `git restore --source=HEAD --staged --worktree`
+ * does for tracked files, and moves untracked files to the trash. Every path is
+ * validated before anything changes: a path that is staged but not in HEAD
+ * (an "Added" file) is rejected, because discarding it would silently lose work
+ * that Unstage can keep.
+ */
+export async function discardChanges(
+	adapter: DataAdapter,
+	repositoryPath: string,
+	paths: string[],
+): Promise<DiscardResult> {
+	return repositoryMutationCoordinator.run(repositoryPath, async () => {
+		const safePaths = [...new Set(paths.map(normalizeRepositoryFilePath))];
+		if (safePaths.length === 0) throw new Error("Select at least one file to discard.");
+		assertPathsDoNotTargetGitMetadata(safePaths);
+		const dir = normalizedRepositoryPath(repositoryPath);
+		const fs = new ObsidianGitFs(adapter, dir);
+		const inHead = new Set(await listTrackedPathsAtHead(fs, dir));
+		const inIndex = new Set(await git.listFiles({ fs, dir }));
+
+		const restored = safePaths.filter((path) => inHead.has(path));
+		const rest = safePaths.filter((path) => !inHead.has(path));
+		const staged = rest.filter((path) => inIndex.has(path));
+		if (staged.length > 0) {
+			throw new Error(`Unstage added files instead of discarding them: ${staged.slice(0, 3).join(", ")}${staged.length > 3 ? ", …" : ""}.`);
+		}
+		const trashed = rest;
+		for (const path of trashed) {
+			if (!(await adapter.exists(pathInRepository(dir, path)))) {
+				throw new Error(`"${path}" no longer exists, so it cannot be discarded.`);
+			}
+		}
+
+		invalidateRepositorySnapshot(repositoryPath);
+		try {
+			if (restored.length > 0) {
+				await git.checkout({
+					fs,
+					dir,
+					ref: "HEAD",
+					filepaths: restored,
+					noUpdateHead: true,
+					force: true,
+				});
+			}
+			for (const path of trashed) {
+				const full = pathInRepository(dir, path);
+				if (!(await adapter.trashSystem(full))) await adapter.trashLocal(full);
+			}
+		} finally {
+			invalidateRepositorySnapshot(repositoryPath);
+		}
+		return { restored, trashed };
+	});
+}
+
+async function listTrackedPathsAtHead(fs: ObsidianGitFs, dir: string): Promise<string[]> {
+	try {
+		return await git.listFiles({ fs, dir, ref: "HEAD" });
+	} catch (error) {
+		const code = error && typeof error === "object" && "code" in error ? error.code : "";
+		if (code === "NotFoundError" || code === "NoCommitError") return [];
+		throw error;
+	}
+}
+
 export async function removeFile(adapter: DataAdapter, repositoryPath: string, path: string): Promise<void> {
 	return repositoryMutationCoordinator.run(repositoryPath, async () => {
 		invalidateRepositorySnapshot(repositoryPath);

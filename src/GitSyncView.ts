@@ -24,6 +24,7 @@ import {
 	listLocalBranches,
 	removeFile,
 	restoreFilesFromIndex,
+	discardChanges,
 	createAndSwitchLocalBranch,
 	switchLocalBranch,
 	RepositoryState,
@@ -1130,6 +1131,17 @@ export class GitSyncView extends ItemView {
 			setIcon(restore, "rotate-ccw");
 			restore.disabled = this.committing;
 			restore.addEventListener("click", () => this.confirmRestoreSelectedFromIndex(selectedInSection));
+			const discard = toolbar.createEl("button", {
+				cls: "git-sync-selection-action is-discard-selection-action",
+				attr: {
+					type: "button",
+					"aria-label": "Discard changes in selected files",
+					title: "Discard all local changes in the selected files",
+				},
+			});
+			setIcon(discard, "trash-2");
+			discard.disabled = this.committing || selectedInSection.every((change) => !isDiscardable(change));
+			discard.addEventListener("click", () => this.confirmDiscardChanges(selectedInSection));
 		}
 
 		const list = sectionEl.createEl("ul", { cls: "git-sync-changes-list" });
@@ -1483,6 +1495,12 @@ export class GitSyncView extends ItemView {
 			.setIcon("rotate-ccw")
 			.setDisabled(change.status === "Untracked")
 			.onClick(() => this.confirmRestoreSelectedFromIndex([change])));
+		menu.addItem((item) => item
+			.setTitle(change.status === "Untracked" ? "Discard (move to trash)…" : "Discard changes…")
+			.setIcon("undo-2")
+			.setWarning(true)
+			.setDisabled(this.committing || !isDiscardable(change))
+			.onClick(() => this.confirmDiscardChanges([change])));
 		menu.addItem((item) => item.setTitle("Add to .gitignore").setIcon("file-minus").onClick(() => void this.ignoreChangedFile(change.path)));
 		menu.addSeparator();
 		menu.addItem((item) => item
@@ -1541,6 +1559,13 @@ export class GitSyncView extends ItemView {
 			.setIcon("rotate-ccw")
 			.setDisabled(this.committing || restorable.length === 0)
 			.onClick(() => this.confirmRestoreSelectedFromIndex(restorable)));
+		const discardable = folder.descendants.filter(isDiscardable);
+		menu.addItem((item) => item
+			.setTitle(`Discard folder changes… (${discardable.length})`)
+			.setIcon("undo-2")
+			.setWarning(true)
+			.setDisabled(this.committing || discardable.length === 0)
+			.onClick(() => this.confirmDiscardChanges(discardable)));
 		if (!unstage && folder.descendants.some((change) => change.status === "Untracked")) {
 			menu.addItem((item) => item
 				.setTitle("Add folder to .gitignore")
@@ -1714,6 +1739,64 @@ export class GitSyncView extends ItemView {
 		} catch (error) {
 			const detail = error instanceof Error ? error.message : "Unable to restore the selected files.";
 			this.plugin.recordActivity(`Restore from index failed: ${detail}`, "ERROR");
+			new Notice(detail);
+		} finally {
+			this.committing = false;
+			this.activeChangeAction = "";
+			this.render();
+		}
+	}
+
+	private confirmDiscardChanges(changes: ChangedFile[]): void {
+		const repositoryPath = this.plugin.settings.repositoryPath.trim();
+		const targets = changes.filter(isDiscardable);
+		if (targets.length === 0) {
+			new Notice("Added files cannot be discarded here. Unstage them instead.");
+			return;
+		}
+		const paths = targets.map((change) => change.path);
+		const untracked = targets.filter((change) => change.status === "Untracked").length;
+		const tracked = targets.length - untracked;
+		const skipped = changes.length - targets.length;
+		const preview = paths.slice(0, 8).map((path) => `• ${path}`).join("\n");
+		const remaining = paths.length > 8 ? `\n…and ${paths.length - 8} more files.` : "";
+		const effects = [
+			tracked > 0 ? `${tracked} tracked file${tracked === 1 ? "" : "s"} will return to the last committed version, discarding both staged and unstaged edits and restoring deleted files.` : "",
+			untracked > 0 ? `${untracked} untracked file${untracked === 1 ? "" : "s"} will be moved to the trash.` : "",
+			skipped > 0 ? `${skipped} newly added file${skipped === 1 ? " is" : "s are"} skipped; unstage ${skipped === 1 ? "it" : "them"} instead.` : "",
+		].filter(Boolean).join(" ");
+		new ConfirmActionModal(
+			this.app,
+			"Discard local changes?",
+			`In ${repositoryPath || "."}: ${effects} Committed work is not affected, but discarded edits cannot be recovered from Git.\n\n${preview}${remaining}`,
+			() => {
+				if (this.plugin.settings.repositoryPath.trim() !== repositoryPath) {
+					new Notice("The selected repository changed. Select the files again before discarding.");
+					return;
+				}
+				void this.discardSelectedChanges(repositoryPath, paths);
+			},
+			"Discard changes",
+		).open();
+	}
+
+	private async discardSelectedChanges(repositoryPath: string, paths: string[]): Promise<void> {
+		this.committing = true;
+		this.activeChangeAction = "Discard changes";
+		this.render();
+		try {
+			const result = await discardChanges(this.app.vault.adapter, repositoryPath, paths);
+			this.changeSelection.clearPaths(paths);
+			const summary = [
+				result.restored.length > 0 ? `restored ${result.restored.length} from HEAD` : "",
+				result.trashed.length > 0 ? `trashed ${result.trashed.length} untracked` : "",
+			].filter(Boolean).join(", ");
+			this.plugin.recordActivity(`Discarded changes in ${repositoryPath || "."}: ${summary}.`);
+			new Notice(`Discarded changes (${summary}).`);
+			await this.refreshRepositoryState("discard-changes");
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : "Unable to discard the selected changes.";
+			this.plugin.recordActivity(`Discard changes failed: ${detail}`, "ERROR");
 			new Notice(detail);
 		} finally {
 			this.committing = false;
@@ -2320,4 +2403,9 @@ function changeCode(status: string): string {
 		default:
 			return "M";
 	}
+}
+
+/** A staged addition is not in HEAD, so discarding it would lose work Unstage keeps. */
+function isDiscardable(change: ChangedFile): boolean {
+	return change.status !== "Added" && change.status !== "Added, deleted";
 }

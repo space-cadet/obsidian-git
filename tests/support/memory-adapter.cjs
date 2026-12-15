@@ -79,6 +79,14 @@ class MemoryAdapter {
 		for (const entry of [...this.folders]) if (entry === normalized || entry.startsWith(prefix)) this.folders.delete(entry);
 	}
 
+	async trashSystem() {
+		return false;
+	}
+
+	async trashLocal(path) {
+		await this.remove(path);
+	}
+
 	async stat(path) {
 		const normalized = this.normalize(path);
 		if (this.files.has(normalized)) {
