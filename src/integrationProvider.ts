@@ -29,6 +29,7 @@ const MAX_FILES = 200;
 export interface GitSyncPluginLike {
 	app: App;
 	refreshIntegrationStage?: (paths: string[], repositoryPath?: string) => Promise<void>;
+	refreshIntegrationRepository?: (repositoryPath: string, kind: "commit" | "pull" | "push") => Promise<void>;
 	repositories?: Array<{ id: string; name: string; root: string }>;
 	selectedRepositoryId?: string;
 	getRepositoryOperationContext?: (repositoryId?: string) => {
@@ -476,6 +477,7 @@ export function createIntegrationProvider(plugin: GitSyncPluginLike): {
 					if (!oid) {
 						return { error: "Nothing staged to commit." };
 					}
+					await plugin.refreshIntegrationRepository?.(repo.repositoryPath, "commit");
 					const firstLine = message.split(/\r?\n/, 1)[0];
 					return {
 						success: true,
@@ -513,6 +515,7 @@ export function createIntegrationProvider(plugin: GitSyncPluginLike): {
 						author: authorFromSettings(repo.settings),
 					});
 					invalidateRepositorySnapshot(repo.repositoryPath);
+					await plugin.refreshIntegrationRepository?.(repo.repositoryPath, "pull");
 					return {
 						success: true,
 						content: [result.summary, ...result.details]
@@ -551,6 +554,7 @@ export function createIntegrationProvider(plugin: GitSyncPluginLike): {
 						author: authorFromSettings(repo.settings),
 					});
 					invalidateRepositorySnapshot(repo.repositoryPath);
+					await plugin.refreshIntegrationRepository?.(repo.repositoryPath, "push");
 					return {
 						success: true,
 						content: [result.summary, ...result.details]

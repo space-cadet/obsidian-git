@@ -165,7 +165,7 @@ export function normalizeRepositoryRegistry(
 			remoteUrl: stringValue(candidate.remoteUrl),
 			remoteUsername: nonEmptyString(candidate.remoteUsername) || DEFAULT_SETTINGS.remoteUsername,
 			branchName: nonEmptyString(candidate.branchName) || DEFAULT_SETTINGS.branchName,
-			credentialRef: nonEmptyString(candidate.credentialRef) || null,
+			credentialRef: trustedCredentialRef(candidate.credentialRef, id),
 		});
 	}
 
@@ -190,6 +190,48 @@ export function normalizeRepositoryRegistry(
 			? selected
 			: repositories[0].id,
 	};
+}
+
+/**
+ * Credential references are looked up in the shared Obsidian SecretStorage, so
+ * a value read from a file must never be able to name another plugin's secret.
+ * Only this plugin's own reference formats are accepted; anything else is
+ * dropped and the repository simply has no saved credential.
+ */
+export function trustedCredentialRef(value: unknown, repositoryId: string): string | null {
+	const ref = nonEmptyString(value);
+	return ref === LEGACY_REMOTE_CREDENTIAL_REF || ref === `${LEGACY_REMOTE_CREDENTIAL_REF}:${repositoryId}` ? ref : null;
+}
+
+/** Remote URLs an incoming registry would introduce or change, for the import confirmation. */
+export function describeRemoteChanges(current: readonly RepositoryConfig[], incoming: readonly RepositoryConfig[]): string[] {
+	const known = new Map(current.map((repository) => [repository.id, repository.remoteUrl]));
+	return incoming
+		.filter((repository) => repository.remoteUrl && known.get(repository.id) !== repository.remoteUrl)
+		.map((repository) => `${repository.name}: ${repository.remoteUrl}`);
+}
+
+/**
+ * Settings an operation must use for a repository. For the selected repository
+ * the live, possibly not yet saved, settings win over the saved registry entry,
+ * so Push right after editing the remote URL cannot use the previous URL. An
+ * invalid unsaved edit (for example a root another entry already uses) falls
+ * back to the saved values.
+ */
+export function projectOperationSettings(
+	settings: GitSyncSettings,
+	registry: RepositoryRegistry,
+	repositoryId: string,
+): GitSyncSettings {
+	let effective: RepositoryRegistry = { repositories: registry.repositories, selectedRepositoryId: repositoryId };
+	if (repositoryId === registry.selectedRepositoryId) {
+		try {
+			effective = updateSelectedRepositorySettings(effective, settings);
+		} catch {
+			// Keep the saved values.
+		}
+	}
+	return projectSelectedRepositorySettings(settings, effective);
 }
 
 export function updateSelectedRepositorySettings(

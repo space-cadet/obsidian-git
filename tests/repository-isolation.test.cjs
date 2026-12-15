@@ -163,3 +163,27 @@ test("repository file paths cannot escape the vault or target the repository roo
 	assert.throws(() => normalizeRepositoryFilePath("../other/repo.md"), /parent-directory/);
 	assert.throws(() => normalizeRepositoryFilePath("."), /file or folder/);
 });
+
+test("integration commit notifies the plugin so an open Changes list is refreshed", async () => {
+	const adapter = new MemoryAdapter();
+	await adapter.write("note.md", "one\n");
+	await initializeRepository(adapter, ".");
+	await stageFile(adapter, ".", "note.md");
+	const settings = { repositoryPath: ".", remoteUrl: "", remoteUsername: "git", branchName: "main", authorName: "Test", authorEmail: "test@example.com" };
+	const notified = [];
+	const plugin = {
+		app: { vault: { adapter } },
+		settings,
+		repositories: [{ id: "root-id", name: "Root", root: "." }],
+		selectedRepositoryId: "root-id",
+		getRepositoryOperationContext: () => ({ repositoryId: "root-id", settings, credential: null }),
+		refreshIntegrationRepository: async (repositoryPath, kind) => { notified.push([repositoryPath, kind]); },
+	};
+	const commit = createIntegrationProvider(plugin).capabilities.find((item) => item.id === "git.commit");
+	const nothing = await commit.execute({ message: "   " }, null);
+	assert.match(nothing.error, /Missing required argument/);
+	assert.deepEqual(notified, []);
+	const result = await commit.execute({ message: "Add note" }, null);
+	assert.equal(result.success, true);
+	assert.deepEqual(notified, [[".", "commit"]]);
+});

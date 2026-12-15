@@ -25,7 +25,8 @@ interface StoreOptions {
 	clear?: typeof clearChangesSnapshotCache;
 }
 type Request = { kind: "open" | "full" | "verify" | "metadata"; reason: string }
-	| { kind: "paths"; reason: string; paths: string[]; affected: string[] };
+	// `inspect` records that a metadata request was folded into this paths request.
+	| { kind: "paths"; reason: string; paths: string[]; affected: string[]; inspect?: boolean };
 const covers = (scope: string, path: string): boolean => scope === "." || scope === path || path.startsWith(`${scope}/`);
 const unique = (paths: readonly string[]): string[] => [...new Set(paths.map(normalizeRepositoryRoot))];
 function ignoreScope(path: string): string {
@@ -167,8 +168,13 @@ export class RepositoryChangesStore {
 			this.pending = { kind: "full", reason: request.reason }; return;
 		}
 		if (previous.kind === "paths" && request.kind === "paths") {
-			this.pending = { kind: "paths", reason: request.reason, paths: unique([...previous.paths, ...request.paths]), affected: unique([...previous.affected, ...request.affected]) };
-		} else this.pending = previous.kind === "paths" ? previous : request;
+			this.pending = { kind: "paths", reason: request.reason, paths: unique([...previous.paths, ...request.paths]), affected: unique([...previous.affected, ...request.affected]), inspect: previous.inspect || request.inspect };
+		} else if (previous.kind === "paths" || request.kind === "paths") {
+			// A metadata request must not be lost behind a paths request (or the reverse):
+			// scan the paths and also inspect the repository for a new HEAD or branch.
+			const paths = previous.kind === "paths" ? previous : request;
+			if (paths.kind === "paths") this.pending = { ...paths, inspect: true };
+		} else this.pending = request;
 	}
 	private enqueue(request: Request): Promise<void> {
 		if (this.disposed) return Promise.resolve();
@@ -202,13 +208,14 @@ export class RepositoryChangesStore {
 			const current = (): boolean => !this.disposed && cancellation === this.cancellation && revision === this.revision;
 			try {
 				invalidateRepositorySnapshot(this.root);
-				if (request.kind !== "paths") {
+				const inspects = request.kind !== "paths" || request.inspect === true;
+				if (inspects) {
 					this.publish({ phase: "inspecting", error: null });
 					const repository = await (this.options.inspect ?? inspectLocalRepository)(this.options.adapter, this.root);
 					inspectMs = Date.now() - startedAt;
 					if (!current()) continue;
 					const previous = this.value.repository;
-					if (request.kind === "metadata" && previous?.kind === "ready" && repository.kind === "ready" && previous.head !== repository.head) {
+					if ((request.kind === "metadata" || request.kind === "paths") && previous?.kind === "ready" && repository.kind === "ready" && previous.head !== repository.head) {
 						(this.options.clear ?? clearChangesSnapshotCache)(this.options.adapter, this.root);
 						this.publish({ repository, changes: null, freshness: "required" });
 					} else this.publish({ repository });

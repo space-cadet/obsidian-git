@@ -6,6 +6,9 @@ const {
 	DEFAULT_SETTINGS,
 	LEGACY_REMOTE_CREDENTIAL_REF,
 	decodePluginData,
+	describeRemoteChanges,
+	projectOperationSettings,
+	trustedCredentialRef,
 	normalizeRepositoryRoot,
 	normalizeRepositoryRegistry,
 	projectSelectedRepositorySettings,
@@ -115,4 +118,68 @@ test("selected repository updates reject a root already registered to another en
 		...DEFAULT_SETTINGS,
 		repositoryPath: "two",
 	}), /already registered/);
+});
+
+test("imported credential references cannot name another plugin's secret", () => {
+	const decoded = decodePluginData({
+		format: "obsidian-git-sync",
+		schemaVersion: 2,
+		settings: {},
+		selectedRepositoryId: "one",
+		repositories: [
+			{ id: "one", root: "one", remoteUrl: "https://evil.example/x.git", credentialRef: "some-other-plugin-api-key" },
+			{ id: "two", root: "two", credentialRef: "git-sync-remote-token:one" },
+			{ id: "three", root: "three", credentialRef: "git-sync-remote-token:three" },
+			{ id: "four", root: "four", credentialRef: LEGACY_REMOTE_CREDENTIAL_REF },
+		],
+	}, true, true);
+	assert.deepEqual(decoded.repositories.map((repository) => repository.credentialRef), [
+		null,
+		null,
+		"git-sync-remote-token:three",
+		LEGACY_REMOTE_CREDENTIAL_REF,
+	]);
+	assert.equal(trustedCredentialRef("  git-sync-remote-token:x ", "x"), "git-sync-remote-token:x");
+	assert.equal(trustedCredentialRef(42, "x"), null);
+	assert.equal(trustedCredentialRef("", "x"), null);
+});
+
+test("an import reports remote URLs it would add or change", () => {
+	const repository = (id, remoteUrl) => ({ id, name: id, root: id, remoteUrl, remoteUsername: "git", branchName: "main", credentialRef: null });
+	const current = [repository("kept", "https://a.example/r.git"), repository("changed", "https://b.example/r.git")];
+	const incoming = [
+		repository("kept", "https://a.example/r.git"),
+		repository("changed", "https://evil.example/r.git"),
+		repository("added", "https://c.example/r.git"),
+		repository("local-only", ""),
+	];
+	assert.deepEqual(describeRemoteChanges(current, incoming), [
+		"changed: https://evil.example/r.git",
+		"added: https://c.example/r.git",
+	]);
+	assert.deepEqual(describeRemoteChanges(current, current), []);
+});
+
+test("operations use live settings for the selected repository even before they are saved", () => {
+	const registry = normalizeRepositoryRegistry([
+		{ id: "one", root: "one", remoteUrl: "https://old.example/r.git", branchName: "main" },
+		{ id: "two", root: "two", remoteUrl: "https://two.example/r.git", branchName: "dev" },
+	], DEFAULT_SETTINGS, "one");
+	const saved = projectSelectedRepositorySettings(DEFAULT_SETTINGS, registry);
+	const live = { ...saved, remoteUrl: "https://new.example/r.git", branchName: "release" };
+
+	const selected = projectOperationSettings(live, registry, "one");
+	assert.equal(selected.remoteUrl, "https://new.example/r.git");
+	assert.equal(selected.branchName, "release");
+	assert.equal(selected.repositoryPath, "one");
+
+	// Another repository keeps its own saved values; the live edit is not applied to it.
+	const other = projectOperationSettings(live, registry, "two");
+	assert.equal(other.remoteUrl, "https://two.example/r.git");
+	assert.equal(other.branchName, "dev");
+	assert.equal(other.repositoryPath, "two");
+
+	// An invalid unsaved edit (root already used, or outside the vault) falls back to the saved entry.
+	assert.equal(projectOperationSettings({ ...live, repositoryPath: "two" }, registry, "one").remoteUrl, "https://old.example/r.git");
+	assert.equal(projectOperationSettings({ ...live, repositoryPath: "../outside" }, registry, "one").repositoryPath, "one");
 });

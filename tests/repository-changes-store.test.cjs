@@ -181,3 +181,37 @@ test('metadata observing a different HEAD invalidates Changes from the old commi
  assert.equal(f.store.state.freshness,'required');
  assert.equal(f.reads.length,1);
 });
+
+test('a metadata request queued beside a paths request is not lost and detects a new HEAD', async () => {
+ let head='abc'; let inspected=0;
+ const f=fixture({ inspect: async (_adapter, root) => { inspected++; return { kind:'ready', repositoryPath:root, branch:'main', head }; } });
+ await seed(f,[change('a.md')]);
+ const inspectionsAfterSeed=inspected;
+ const job=f.store.refreshPaths(['a.md']); await until(()=>f.reads.length===2);
+ // A pull finishes while the targeted scan runs: metadata is requested, then file events arrive.
+ head='def';
+ const metadata=f.store.refreshMetadata('pull-finished');
+ f.store.noteVaultPath('b.md');
+ f.reads[1].resolve([change('a.md')]);
+ await Promise.all([job,metadata]);
+ assert.equal(inspected>inspectionsAfterSeed,true,'repository was inspected after the pull');
+ assert.equal(f.store.state.repository.head,'def');
+ assert.equal(f.store.state.freshness,'required');
+ assert.equal(f.store.state.changes,null);
+});
+
+test('an explicit paths request queued after a metadata request also keeps the metadata inspection', async () => {
+ let head='abc'; let inspected=0;
+ const f=fixture({ inspect: async (_adapter, root) => { inspected++; return { kind:'ready', repositoryPath:root, branch:'main', head }; } });
+ await seed(f,[change('a.md')]);
+ const afterSeed=inspected;
+ const job=f.store.refreshPaths(['a.md']); await until(()=>f.reads.length===2);
+ head='def';
+ const metadata=f.store.refreshMetadata();
+ const paths=f.store.refreshPaths(['b.md']);
+ f.reads[1].resolve([change('a.md')]);
+ await Promise.all([job,metadata,paths]);
+ assert.equal(inspected>afterSeed,true);
+ assert.equal(f.store.state.repository.head,'def');
+ assert.equal(f.store.state.freshness,'required');
+});

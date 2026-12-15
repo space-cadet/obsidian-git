@@ -16,7 +16,9 @@ import {
 	mergeActivity,
 	normalizeActivity,
 	normalizeSettings,
+	projectOperationSettings,
 	projectSelectedRepositorySettings,
+	describeRemoteChanges,
 	parseActivityEntry,
 	serializeActivityEntry,
 	normalizeRepositoryRoot,
@@ -392,7 +394,11 @@ export default class GitSyncPlugin extends Plugin {
 			throw error instanceof Error ? error : new Error("The selected file is not valid Git Sync data.");
 		}
 
-		if (!window.confirm("Import Git Sync settings and activity? Existing plugin data will be replaced.")) return;
+		const remoteChanges = describeRemoteChanges(this.repositories, decoded.repositories);
+		const remoteWarning = remoteChanges.length > 0
+			? `\n\nThis file sets these remote URLs. Only continue if you trust its source:\n${remoteChanges.join("\n")}`
+			: "";
+		if (!window.confirm(`Import Git Sync settings and activity? Existing plugin data will be replaced.${remoteWarning}`)) return;
 		this.repositories = decoded.repositories;
 		this.selectedRepositoryId = decoded.selectedRepositoryId;
 		this.settings = projectSelectedRepositorySettings(
@@ -535,10 +541,11 @@ export default class GitSyncPlugin extends Plugin {
 		settings: GitSyncSettings;
 		credential: RemoteCredential | null;
 	} {
-		const settings = projectSelectedRepositorySettings(this.settings, {
-			repositories: this.repositories,
-			selectedRepositoryId: repositoryId,
-		});
+		const settings = projectOperationSettings(
+			this.settings,
+			{ repositories: this.repositories, selectedRepositoryId: this.selectedRepositoryId },
+			repositoryId,
+		);
 		return {
 			repositoryId,
 			settings,
@@ -665,6 +672,20 @@ export default class GitSyncPlugin extends Plugin {
 		this.integrationStageQueue = this.integrationStageQueue.catch(() => undefined)
 			.then(() => this.getChangesStore(root).reconcileStaging(paths));
 		return this.integrationStageQueue;
+	}
+
+	/**
+	 * Integration tools that commit, pull or push change the repository without
+	 * touching vault files that a view watches, so tell the repository's Changes
+	 * store and the open views. A repository nobody has opened has no store to
+	 * update and is left alone.
+	 */
+	async refreshIntegrationRepository(repositoryPath: string, kind: "commit" | "pull" | "push"): Promise<void> {
+		if (kind !== "push") {
+			const store = this.changesStores.get(normalizeRepositoryRoot(repositoryPath));
+			if (store) await store.refreshAll(`integration-${kind}`);
+		}
+		this.refreshRemoteHistoryViews(`integration-${kind}`);
 	}
 
 	refreshRemoteHistoryViews(reason = "remote-history-refresh"): void {
