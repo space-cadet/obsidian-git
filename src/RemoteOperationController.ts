@@ -10,6 +10,7 @@ import {
 	testRemoteConnection,
 } from "./remote";
 import type { GitSyncSettings, ActivityLevel } from "./pluginData";
+import { normalizeRepositoryRoot } from "./repositoryPaths";
 import { ConfirmActionModal, GitProgressModal } from "./dialogs";
 import { describeOperationError, elapsedMilliseconds, formatMilliseconds } from "./operationDiagnostics";
 import type { RemoteCredential, RemoteOperationResult, RemoteProgressEvent } from "./remote";
@@ -124,6 +125,11 @@ export class RemoteOperationController {
 		requestedContext?: RepositoryOperationContext,
 	): Promise<boolean> {
 		const target = requestedContext ?? this.host.getRepositoryOperationContext();
+		// The sidebar shows the selected repository. An operation on another folder (a clone)
+		// must not reset that repository's Changes; the new repository is refreshed when added.
+		const affectsSelectedRepository = (): boolean =>
+			normalizeRepositoryRoot(target.settings.repositoryPath)
+				=== normalizeRepositoryRoot(this.host.getRepositoryOperationContext().settings.repositoryPath);
 		let succeeded = false;
 		this.pendingOperations += 1;
 		this.host.recordActivity(`${name} requested for ${target.settings.repositoryPath} (${target.settings.branchName}).`);
@@ -145,7 +151,7 @@ export class RemoteOperationController {
 					this.host.recordActivity(`${name}: ${result.summary}`);
 					for (const detail of result.details) this.host.recordActivity(`${name}: ${detail}`, "DEBUG");
 					if (name === "Pull" || name === "Force Pull" || name === "Clone") {
-						this.host.refreshViews(`${name.toLowerCase()}-metadata-refresh`, false);
+						if (affectsSelectedRepository()) this.host.refreshViews(`${name.toLowerCase()}-metadata-refresh`, false);
 					} else {
 						this.host.refreshRemoteHistoryViews(`${name.toLowerCase()}-history-refresh`);
 					}
@@ -155,7 +161,7 @@ export class RemoteOperationController {
 					const detail = describeOperationError(error, `${name} failed.`);
 					this.host.recordActivity(`${name} failed: ${detail}`, "ERROR");
 					this.host.recordActivity(`${name} failed after ${formatMilliseconds(elapsedMilliseconds(startedAt))}.`, "METRIC");
-					if (name === "Pull" || name === "Force Pull" || name === "Clone") this.host.markChangesRefreshRequiredViews(name);
+					if ((name === "Pull" || name === "Force Pull" || name === "Clone") && affectsSelectedRepository()) this.host.markChangesRefreshRequiredViews(name);
 					modal.fail(detail);
 					new Notice(`${name} failed: ${detail}`);
 				} finally {
