@@ -14,6 +14,7 @@ function deferred() {
 function fixture() {
  const remote = [];
  const local = [];
+ const historyClears = [];
  const detailReads = [];
  const statusReads = [];
  class TFile {}
@@ -58,7 +59,7 @@ function fixture() {
  vm.runInNewContext(code, {
   exports, Date, Map, Set, Promise,
   require: name => name === 'obsidian' ? { ItemView: class {}, TFile, TFolder }
-   : name === './CommitHistoryCache' ? { cachedHistoryPreview: () => undefined, cachedCommitDetails: () => undefined, clearRepositoryHistoryCache: () => {} }
+   : name === './CommitHistoryCache' ? { cachedHistoryPreview: () => undefined, cachedCommitDetails: () => undefined, clearRepositoryHistoryCache: (_adapter, root) => historyClears.push(root) }
    : name === './ChangesSnapshotCache' ? changesCache
    : name === './repository' ? repository
    : name === './operationDiagnostics' ? { elapsedMilliseconds: t => Date.now() - t, formatMilliseconds: String }
@@ -77,7 +78,7 @@ function fixture() {
   commitChangesCache: new Map(), commitChangesLoading: new Set(),
   render() {}, renderChangesState() {}, hydrateCommitChanges: value => value, recordRepositoryActivity() {},
  });
- return { view, remote, local, detailReads, statusReads, TFile, store: getStore('.'), repository, stores, getStore, metadataReads: () => loadedMetadataReads, savedSnapshots, setPreview: value => { previewChanges = value; } };
+ return { view, remote, local, historyClears, detailReads, statusReads, TFile, store: getStore('.'), repository, stores, getStore, metadataReads: () => loadedMetadataReads, savedSnapshots, setPreview: value => { previewChanges = value; } };
 }
 
 test('remote history refresh does not abandon an in-flight Changes scan or leave its spinner active', async () => {
@@ -296,4 +297,66 @@ test('consecutive store changes produce one view update using the latest state',
  assert.equal(renders,1);
  assert.equal(view.changes[0].staged,false);
  view.unsubscribeChanges();
+});
+
+test('a history read made obsolete by a refresh is retried for the current generation', async () => {
+ const { view, local } = fixture();
+ view.activeTab = 'Commits';
+ const first = view.loadCommitHistories('first');
+ assert.equal(local.length, 1);
+ view.refreshGeneration++; // a repository switch or manual refresh arrives mid-read
+ await view.loadCommitHistories('second'); // ignored while a read is in flight
+ assert.equal(local.length, 1);
+ local[0].resolve({ commits: [{ oid: 'obsolete' }], hasMore: false });
+ await first;
+ for (let i = 0; i < 20 && local.length < 2; i++) await Promise.resolve();
+ assert.equal(local.length, 2, 'a replacement read was started');
+ local[1].resolve({ commits: [{ oid: 'current' }], hasMore: false });
+ for (let i = 0; i < 20; i++) await Promise.resolve();
+ assert.equal(view.commits[0].oid, 'current');
+ assert.equal(view.commitHistoryRefreshInProgress, false);
+});
+
+test('an obsolete history read is not retried once the view is closed, detached or off the Commits tab', async () => {
+ for (const change of [view => { view.contentEl.isConnected = false; }, view => { view.repositoryChanges = null; }, view => { view.activeTab = 'Changes'; }]) {
+  const { view, local } = fixture();
+  view.activeTab = 'Commits';
+  const read = view.loadCommitHistories('first');
+  view.refreshGeneration++;
+  change(view);
+  local[0].resolve({ commits: [{ oid: 'obsolete' }], hasMore: false });
+  await read;
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  assert.equal(local.length, 1);
+  assert.equal(view.commits, undefined);
+ }
+});
+
+test('switching local branches discards the previous branch history and its cached preview', async () => {
+ const { view, local, historyClears } = fixture();
+ view.activeTab = 'Commits';
+ view.commits = [{ oid: 'old-branch' }];
+ view.selectedCommitOid = 'old-branch';
+ view.commitDepth.set('local', 90);
+ view.commitHasMore.set('local', true);
+ const request = view.refreshRepositoryState('branch-switch');
+ for (let i = 0; i < 50 && local.length === 0; i++) await Promise.resolve();
+ assert.equal(local.length, 1, 'history was reloaded for the new branch');
+ assert.equal(view.commits, null);
+ assert.equal(view.selectedCommitOid, null);
+ assert.equal(local[0].depth, 30);
+ local[0].resolve({ commits: [{ oid: 'new-branch' }], hasMore: false });
+ await request;
+ assert.equal(view.commits[0].oid, 'new-branch');
+ assert.deepEqual(historyClears, ['.']);
+});
+
+test('an ordinary refresh keeps the loaded local history', async () => {
+ const { view, local, historyClears } = fixture();
+ view.activeTab = 'Commits';
+ view.commits = [{ oid: 'kept' }];
+ await view.refreshRepositoryState('refresh');
+ assert.equal(view.commits[0].oid, 'kept');
+ assert.equal(local.length, 0);
+ assert.deepEqual(historyClears, []);
 });

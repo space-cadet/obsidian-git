@@ -657,6 +657,16 @@ export class GitSyncView extends ItemView {
 			this.commitHistoryBranchName = branch;
 		}
 		if (reason === "manual-refresh") { this.commits = null; this.remoteCommits = null; }
+		if (reason === "branch-switch") {
+			// Local history follows HEAD: the previous branch's commits, its paging state and
+			// its cached preview no longer describe this repository.
+			this.commits = null;
+			this.commitsError = null;
+			this.selectedCommitOid = null;
+			this.commitDepth.set("local", COMMIT_PAGE_SIZE);
+			this.commitHasMore.delete("local");
+			clearRepositoryHistoryCache(this.app.vault.adapter, root);
+		}
 		// This generation belongs only to view/history work. The store owns scans.
 		const generation = ++this.refreshGeneration;
 		const historyOnly = this.activeTab === "Commits" && mode !== "verify" && mode !== "metadata";
@@ -726,7 +736,12 @@ export class GitSyncView extends ItemView {
         } finally {
             this.commitHistoryRefreshInProgress = false;
             if (this.contentEl.isConnected && this.activeTab === "Commits") this.render();
-            if (generation === this.refreshGeneration && source !== this.commitSource && this.activeTab === "Commits") {
+            if (generation !== this.refreshGeneration) {
+                // A refresh or repository switch arrived while this read ran. Its own request was
+                // ignored because this one was in flight, and this result was just discarded, so
+                // start a replacement for the current generation.
+                if (this.contentEl.isConnected && this.repositoryChanges && this.activeTab === "Commits") void this.loadCommitHistories("obsolete-retry");
+            } else if (source !== this.commitSource && this.activeTab === "Commits") {
                 if (this.commitSource === "local" ? !this.commits : !this.remoteCommits) void this.loadCommitHistories("source-switch");
             }
         }
