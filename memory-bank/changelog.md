@@ -6,7 +6,8 @@
 - Added discard changes (tracked files back to HEAD, untracked files to trash) and Git index check, rebuild from HEAD and restore backup under Settings > Repository repair. - T3, T4
 - Imported plugin data can no longer reference arbitrary SecretStorage keys, and imports list the remote URLs they set. - T16
 - Integration commit, pull and push now refresh an open Changes list; the Changes store keeps metadata requests queued beside path requests; operations use live settings. - T4, T12, T39b, T16
-- Expanded the automated suite to 134 passing tests. - T15
+- Expanded the automated suite to 138 passing tests. - T15
+- Fixed the Commits tab staying empty after a refresh landed during a history read, and old-branch history showing after a branch switch. - T6
 - Recorded the staged merge-pull plan (T16e). - T16
 
 ## 2026-11-29

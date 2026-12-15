@@ -1,10 +1,23 @@
 # Edit History
 
-*Last Updated: 2026-12-15 23:18:27 IST*
+*Last Updated: 2026-12-15 23:29:32 IST*
 
 ---
 
 ## 2026-12-15
+
+#### 23:29:32 IST - T6/T14/T15/T16: Fix Codex history findings and verify review nits
+- Modified `src/GitSyncView.ts` - Retry obsolete history reads; clear local history on branch switch
+- Modified `tests/view-refresh-concurrency.test.cjs` - Cover retry, no retry when closed, branch-switch clearing, ordinary refresh
+- Modified `memory-bank/tasks/T6.md` - History loading fixes
+- Modified `memory-bank/tasks/T14.md` - Codex findings fixed, nits verified
+- Modified `memory-bank/tasks/T15.md` - Test count 138
+- Modified `memory-bank/tasks/T16.md` - Verified status of four review nits
+- Modified `memory-bank/sessions/2026-12-15-night.md` - Follow-up record
+- Modified `memory-bank/session_cache.md` - Refresh timestamp
+- Modified `memory-bank/activeContext.md` - Current state
+- Modified `memory-bank/changelog.md` - History fixes entry
+- Modified `memory-bank/tasks.md` - Refresh timestamp
 
 #### 23:18:27 IST - T3/T4/T12/T14/T15/T16/T39b: Review closeout, scan fix, discard, index repair and review fixes
 - Modified `src/FastStatusScanner.ts` - Verify racily clean index entries by content
