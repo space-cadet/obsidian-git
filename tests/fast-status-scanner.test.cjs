@@ -198,3 +198,32 @@ test('tracked ignored hidden files remain visible and targeted scans retain scop
  const changes = await readChanges(adapter, '.', ['.hidden']);
  assert.deepEqual(changes.map(c => [c.path, c.status]), [['.hidden/tracked.md', 'Modified']]);
 });
+
+async function racyFixture(indexSecondsAfterEntry) {
+ const adapter = new MemoryAdapter();
+ await initializeRepository(adapter, '.');
+ const entrySeconds = Math.floor(Date.now() / 1000) - 60;
+ await adapter.write('note.md', 'aaaa');
+ adapter.modifiedTimes.set('note.md', entrySeconds * 1000);
+ await stageFile(adapter, '.', 'note.md');
+ await commitChanges(adapter, '.', 'Initial', { name: 'Test', email: 'test@example.com' });
+ // The index was rewritten `indexSecondsAfterEntry` seconds after the file's mtime.
+ adapter.modifiedTimes.set('.git/index', (entrySeconds + indexSecondsAfterEntry) * 1000 + 500);
+ // Same-size edit that leaves the file's mtime unchanged.
+ adapter.files.set('note.md', 'bbbb');
+ return adapter;
+}
+
+test('racily clean entries (mtime not older than the index file) are content-verified', async () => {
+ const adapter = await racyFixture(0);
+ assert.deepEqual((await readChanges(adapter, '.')).map(c => [c.path, c.status]), [['note.md', 'Modified']]);
+});
+
+test('entries strictly older than the index file still use the stat shortcut', async () => {
+ const adapter = await racyFixture(5);
+ const reads = [];
+ const readBinary = adapter.readBinary.bind(adapter);
+ adapter.readBinary = async path => { reads.push(path); return readBinary(path); };
+ assert.deepEqual(await readChanges(adapter, '.'), []);
+ assert.ok(!reads.includes('note.md'), 'worktree file should not have been read');
+});

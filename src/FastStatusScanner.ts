@@ -265,6 +265,9 @@ export async function readFastStatusMatrix(
 	// 2. Read .git/index directly (single stat + binary read).
 	let indexMap: Map<string, IndexEntry> = new Map();
 	let indexChecksum = "";
+	// Seconds-resolution mtime of the index file itself; 0 when unknown, which
+	// makes every index shortcut below ineligible (safe, merely slower).
+	let indexMtimeSeconds = 0;
 	const indexPath = pathInRepo(dir, ".git/index");
 	metrics.statCalls += 1;
 	metrics.indexStatCalls += 1;
@@ -278,6 +281,7 @@ export async function readFastStatusMatrix(
 		if (!parsed) return null;
 		indexMap = parsed;
 		indexChecksum = extractIndexChecksum(rawIndex);
+		indexMtimeSeconds = Math.floor(indexStat.mtime / 1000);
 	}
 
 	// 3. Read immutable HEAD tree (reconstructed from saved delta on cold startup, or cached in memory).
@@ -383,6 +387,10 @@ export async function readFastStatusMatrix(
 					&& !hashes.needsHash(path)
 					&& indexEntry
 					&& indexEntry.size === before.size
+					// Racily clean: an entry whose mtime is not strictly older than the
+					// index file may describe a file edited again within the same
+					// timestamp tick, so its size/mtime cannot prove it is unchanged.
+					&& indexEntry.mtimeSeconds < indexMtimeSeconds
 					&& indexEntry.mtimeSeconds === Math.floor(before.mtime / 1000)
 					&& indexEntry.ctimeSeconds === Math.floor(before.ctime / 1000)
 					&& Math.max(before.ctime, before.mtime) < startedAt - 2000
